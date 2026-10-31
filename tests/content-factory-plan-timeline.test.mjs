@@ -130,17 +130,17 @@ function tempDirs() {
 test('composePreviewDraft writes placeholders, composes and registers the run', () => {
   const { dir, runtime } = tempDirs();
   try {
-    const previews = createPreviewRegistry();
+    const previews = createPreviewRegistry({ token: () => 'tok0123456789abcdef' });
     const project = { id: 'proj_1', planState: { plan: validPlan(), planRevision: 3 } };
     const result = composePreviewDraft({ project, dataDir: dir, runtimeScriptPath: runtime, previews });
-    assert.equal(result.url, '/content-factory/preview/draft-proj_1/index.html');
+    assert.equal(result.url, '/content-factory/preview/draft-proj_1-tok0123456789abcdef/index.html');
     assert.equal(result.sceneCount, 12); assert.equal(result.durationSec, 30);
     assert.ok(!result.warnings.some(w => w.code === 'no_media' || w.code === 'video_as_still'));
-    const index = previews.resolve('/content-factory/preview/draft-proj_1/index.html');
+    const index = previews.resolve('/content-factory/preview/draft-proj_1-tok0123456789abcdef/index.html');
     const html = fs.readFileSync(index, 'utf8');
     assert.match(html, /S01 · vuruş 1/);
     assert.match(html, /vendor\/hyperframe\.runtime\.iife\.js/);
-    assert.ok(previews.resolve('/content-factory/preview/draft-proj_1/vendor/hyperframe.runtime.iife.js'));
+    assert.ok(previews.resolve('/content-factory/preview/draft-proj_1-tok0123456789abcdef/vendor/hyperframe.runtime.iife.js'));
     const frames = fs.readdirSync(path.join(dir, 'content-factory', 'previews', 'proj_1', 'frames'));
     assert.equal(frames.length, 12);
     // Recomposing replaces the draft in place.
@@ -156,7 +156,7 @@ test('POST /api/content-factory-preview returns the preview URL', async () => {
   setWorkspace(store);
   try {
     const created = store.execute({ rpc: 'create_content_factory_project', args: { p_draft: { topic: 'Poyraz vs Lodos', formatId: 'bogaz-duellosu' } } }, false).data;
-    const previews = createPreviewRegistry();
+    const previews = createPreviewRegistry({ token: () => 'tok0123456789abcdef' });
     let runtimePath = null;
     const { routes } = createContentFactoryRoutes({ workspace: store, runners: () => ({}), log: () => {}, clock: { now: () => 42 }, preview: { previews, dataDir: dir, runtimeScriptPath: () => runtimePath } });
     const call = async body => {
@@ -171,7 +171,7 @@ test('POST /api/content-factory-preview returns the preview URL', async () => {
     runtimePath = runtime;
     const ok = await call({ projectId: created.id });
     assert.equal(ok.statusCode, 200, JSON.stringify(ok.body));
-    assert.equal(ok.body.preview.url, `/content-factory/preview/${`draft-${created.id}`.slice(0, 64)}/index.html?v=42`);
+    assert.equal(ok.body.preview.url, `/content-factory/preview/${`draft-${created.id}`.slice(0, 64)}-tok0123456789abcdef/index.html?v=42`);
     assert.ok(previews.resolve(ok.body.preview.url.split('?')[0]));
     assert.equal((await call({ projectId: 'nope' })).statusCode, 404);
   } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }

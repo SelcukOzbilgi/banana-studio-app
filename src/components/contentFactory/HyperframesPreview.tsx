@@ -62,7 +62,18 @@ const TEXT = {
     ffmpegMissing: 'ffmpeg bulunamadı. Terminal\'de "brew install ffmpeg" komutunu çalıştırın, sonra yeniden deneyin.',
     stages: { starting: 'Başlıyor', 'npm-download': 'npm indiriliyor', install: 'Paketler kuruluyor', verify: 'Doğrulanıyor', 'chrome-download': 'Chrome indiriliyor', done: 'Bitti' } as Record<string, string>,
     failed: 'İşlem başarısız',
+    stop: 'Durdur',
     unavailable: 'Çalışma ortamı durumu yalnız masaüstü uygulamasında görünür.',
+    errors: {
+      cancelled: 'İşlem durduruldu.',
+      timeout: 'İşlem zamanında bitmedi. Bağlantını kontrol edip yeniden dene.',
+      'download-failed': 'İndirme başarısız oldu. Bağlantını kontrol edip yeniden dene.',
+      'integrity-failed': 'İndirilen dosya beklenen sürümle eşleşmedi; kurulmadı.',
+      'install-failed': 'Kurulum tamamlanamadı. Yeniden dene.',
+      'spawn-failed': 'Kurulum aracı başlatılamadı.',
+      busy: 'Başka bir kurulum işi sürüyor.',
+      'confirm-required': 'Bu işlem onay gerektiriyor.',
+    } as Record<string, string>,
   },
   en: {
     empty: 'The preview is not ready yet.',
@@ -86,7 +97,18 @@ const TEXT = {
     ffmpegMissing: 'ffmpeg was not found. Run "brew install ffmpeg" in Terminal, then try again.',
     stages: { starting: 'Starting', 'npm-download': 'Downloading npm', install: 'Installing packages', verify: 'Verifying', 'chrome-download': 'Downloading Chrome', done: 'Done' } as Record<string, string>,
     failed: 'Failed',
+    stop: 'Stop',
     unavailable: 'Runtime status is only available in the desktop app.',
+    errors: {
+      cancelled: 'Stopped.',
+      timeout: 'The job did not finish in time. Check your connection and try again.',
+      'download-failed': 'The download failed. Check your connection and try again.',
+      'integrity-failed': 'The downloaded file did not match the expected version; nothing was installed.',
+      'install-failed': 'The install did not finish. Try again.',
+      'spawn-failed': 'The installer could not start.',
+      busy: 'Another runtime job is running.',
+      'confirm-required': 'This needs confirmation.',
+    } as Record<string, string>,
   },
 } as const;
 
@@ -125,6 +147,10 @@ export function HyperframesPreview({ src, lang = 'tr', aspect = '9:16', controls
     loadPlayer().then(() => {
       if (cancelled) return;
       player = document.createElement(PLAYER_TAG);
+      // Opaque origin for the preview frame (the player then drops allow-same-origin): scripts in the
+      // composition, including the downloaded HyperFrames runtime, get no app cookie, no /api access
+      // and no window.parent.document. Set before `src` so the first load is already sandboxed.
+      player.setAttribute('sandbox-origin', '');
       player.setAttribute('runtime-src', runtimeSrcFor(src));
       if (controls) player.setAttribute('controls', '');
       if (muted) player.setAttribute('muted', '');
@@ -192,7 +218,7 @@ export function HyperframesRuntimeCard({ lang = 'tr', onChanged, className = '' 
     try {
       const response = await fetch(RUNTIME_API, { cache: 'no-store' });
       const value = await response.json().catch(() => null);
-      if (!response.ok || !value?.status) throw new Error(value?.error || t.unavailable);
+      if (!response.ok || !value?.status) throw new Error((value?.code && t.errors[value.code]) || t.unavailable);
       setData(value); setError('');
       const job: RuntimeJob | null = value.job;
       if (job && job.state === 'done' && lastJob.current === job.id) { lastJob.current = null; changed.current?.(value.status); }
@@ -212,9 +238,14 @@ export function HyperframesRuntimeCard({ lang = 'tr', onChanged, className = '' 
     try {
       const response = await fetch(RUNTIME_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, confirm: true }) });
       const value = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(value?.error || t.failed);
+      if (!response.ok) throw new Error((value?.code && t.errors[value.code]) || t.failed);
       lastJob.current = value?.job?.id ?? null;
     } catch (err) { setError(err instanceof Error ? err.message : t.failed); }
+    await load();
+  };
+  const stop = async () => {
+    try { await fetch(RUNTIME_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'cancel' }) }); }
+    catch { /* the next poll shows the state */ }
     await load();
   };
 
@@ -254,8 +285,9 @@ export function HyperframesRuntimeCard({ lang = 'tr', onChanged, className = '' 
     </div>}
     {job && job.state !== 'done' && <div className="space-y-1">
       <div className="flex justify-between text-[11px] text-gray-400">
-        <span>{job.state === 'failed' ? `${t.failed}: ${job.error?.message ?? ''}` : t.stages[job.progress.stage] ?? job.progress.stage}</span>
-        {job.state === 'running' && <span>{job.progress.totalBytes ? `${formatBytes(job.progress.bytes)} / ${formatBytes(job.progress.totalBytes)}` : `${job.progress.pct}%`}</span>}
+        <span>{job.state === 'failed' ? (job.error?.code === 'cancelled' ? t.errors.cancelled : `${t.failed}: ${(job.error?.code && t.errors[job.error.code]) || t.errors['install-failed']}`) : t.stages[job.progress.stage] ?? job.progress.stage}</span>
+        {job.state === 'running' && <span className="flex items-center gap-2">{job.progress.totalBytes ? `${formatBytes(job.progress.bytes)} / ${formatBytes(job.progress.totalBytes)}` : `${job.progress.pct}%`}
+          <button type="button" onClick={() => void stop()} className="rounded px-1.5 text-[11px] text-gray-300 hover:bg-white/5 hover:text-white">{t.stop}</button></span>}
       </div>
       {job.state === 'running' && <div className="h-1 overflow-hidden rounded bg-white/10"><div className="h-full bg-violet-400 transition-all" style={{ width: `${Math.max(2, Math.min(100, job.progress.pct))}%` }} /></div>}
     </div>}

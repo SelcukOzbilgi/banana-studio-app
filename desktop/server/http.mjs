@@ -6,7 +6,11 @@ import { LOCAL_AUTH } from './context.mjs';
 
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.woff2':'font/woff2'};
 const PREVIEW='/content-factory/preview/';
-const PREVIEW_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
+// Previews run in a sandboxed frame with an opaque origin (the player's sandbox-origin), so 'self'
+// alone may not match the server there; the exact local origin is listed next to it.
+const previewCsp=origin=>`default-src 'self' ${origin}; script-src 'self' ${origin}; style-src 'self' ${origin} 'unsafe-inline'; img-src 'self' ${origin} data: blob:; media-src 'self' ${origin} data: blob:; connect-src 'self' ${origin}; font-src 'self' ${origin} data:; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' ${origin}`;
+const APP_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+const pathnameOf=(url,origin)=>{try{return new URL(url,origin).pathname;}catch{return null;}};
 const equal=(a,b)=>typeof a==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
 const body=async(req,limit)=>{const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw new Error('LIMIT');parts.push(chunk);}return Buffer.concat(parts);};
@@ -29,11 +33,22 @@ export async function startLocalServer({ workspace, root, bootstrap, routes={}, 
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     // Composed HyperFrames previews get their own policy: no https:, framed only by the app itself.
-    res.setHeader('Content-Security-Policy',String(req.url).startsWith(PREVIEW)?PREVIEW_CSP:"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    // Chosen from the same parsed pathname the router uses, never the raw request target.
+    const isPreview=Boolean(previews)&&pathnameOf(req.url,workspace.origin)?.startsWith(PREVIEW);
+    res.setHeader('Content-Security-Policy',isPreview?previewCsp(workspace.origin):APP_CSP);
     res.status=function(status){this.statusCode=status;return this;};res.json=function(value){json(this,this.statusCode||200,value);return this;};
     try {
       if(req.headers.host!==new URL(workspace.origin).host)return json(res,403,{error:'Invalid local host.'});
       const url=new URL(req.url,workspace.origin);
+      // Previews: static files of a registered run, read from a sandboxed (opaque-origin) frame that sends
+      // no app cookie. The run id carries a random token (preview.mjs), so the URL is the capability;
+      // nothing else on this server is reachable without the cookie.
+      if(isPreview){
+        if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed.'});
+        if(req.headers.origin&&req.headers.origin!==workspace.origin&&req.headers.origin!=='null')return json(res,403,{error:'Cross-origin requests are not allowed.'});
+        res.setHeader('Access-Control-Allow-Origin','*');
+        const file=previews.resolve(url.pathname);return file?serveFile(req,res,file):json(res,404,{error:'File not found.'});
+      }
       if(req.headers.origin&&req.headers.origin!==workspace.origin)return json(res,403,{error:'Cross-origin requests are not allowed.'});
       if(url.pathname==='/local/bootstrap'&&req.method==='GET'){
         if(!equal(req.headers['x-banana-bootstrap'],bootstrap))return json(res,401,{error:'Native launch required.'});
@@ -55,7 +70,6 @@ export async function startLocalServer({ workspace, root, bootstrap, routes={}, 
       }
       const media=url.pathname.match(/^\/storage\/v1\/object\/authenticated\/media\/(.+)$/);
       if(media&&['GET','HEAD'].includes(req.method))return serveFile(req,res,workspace.mediaPath(decodeURIComponent(media[1])),true);
-      if(previews&&url.pathname.startsWith(PREVIEW)){if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed.'});const file=previews.resolve(url.pathname);return file?serveFile(req,res,file):json(res,404,{error:'File not found.'});}
       if(url.pathname==='/local/health'&&req.method==='GET')return json(res,200,{ready:true});
       if(url.pathname.startsWith('/api/')) {
         const route=routes[url.pathname.slice(5)];if(!route)return json(res,404,{error:'This feature is not available in local mode.'});

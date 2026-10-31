@@ -69,7 +69,14 @@ export function listProcesses() {
  * @param {() => Promise<{pid:number,ppid:number,pgid:number,command:string}[]>} [o.psImpl]
  * @param {(pid:number, sig:string|number) => void} [o.killImpl]
  */
-export function createProcessTracker({ stateFile, markers, psImpl = listProcesses, killImpl = process.kill, intervalMs = 2_000, fs: fsImpl = fs, ownPid = process.pid }) {
+const pidAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; } };
+
+/**
+ * Several app builds share one data folder, so every record names the server
+ * that started it (`server`); startup cleanup leaves records of a server that
+ * is still running alone.
+ */
+export function createProcessTracker({ stateFile, markers, psImpl = listProcesses, killImpl = process.kill, intervalMs = 2_000, fs: fsImpl = fs, ownPid = process.pid, isAlive = pidAlive }) {
   if (!path.isAbsolute(stateFile)) throw new Error('stateFile must be absolute.');
   const marks = (markers || []).filter(m => typeof m === 'string' && m.length >= 8);
   if (!marks.length) throw new Error('At least one runtime path marker is required.');
@@ -104,7 +111,7 @@ export function createProcessTracker({ stateFile, markers, psImpl = listProcesse
     /** Start recording a freshly spawned CLI (its pid is its pgid). */
     track(pid) {
       if (!Number.isSafeInteger(pid) || pid <= 1) return { finish: async () => [] };
-      write([...read().filter(g => g.pgid !== pid), { pgid: pid, owner: pid, at: Date.now() }]);
+      write([...read().filter(g => g.pgid !== pid), { pgid: pid, owner: pid, server: ownPid, at: Date.now() }]);
       const seen = new Set([pid]);
       let stopped = false;
       const scan = async () => {
@@ -114,7 +121,7 @@ export function createProcessTracker({ stateFile, markers, psImpl = listProcesse
         const fresh = [...new Set(procs.filter(p => tree.has(p.pid) && !seen.has(p.pgid) && p.pgid > 1 && ours(p)).map(p => p.pgid))];
         if (!fresh.length || stopped) return;
         for (const pgid of fresh) seen.add(pgid);
-        write([...read(), ...fresh.map(pgid => ({ pgid, owner: pid, at: Date.now() }))]);
+        write([...read(), ...fresh.map(pgid => ({ pgid, owner: pid, server: ownPid, at: Date.now() }))]);
       };
       const timer = setInterval(() => { scan().catch(() => {}); }, intervalMs);
       timer.unref?.();
@@ -130,13 +137,15 @@ export function createProcessTracker({ stateFile, markers, psImpl = listProcesse
         },
       };
     },
-    /** Startup: kill orphaned render groups recorded by a previous run, then clear the file. */
+    /** Startup: kill groups recorded by a server that is gone; keep (and never touch) a live server's records. */
     async cleanupOrphans() {
       const groups = read();
-      if (!groups.length) return { killed: [], recorded: 0 };
-      const killed = await sweep(groups.map(g => g.pgid));
-      write([]);
-      return { killed, recorded: groups.length };
+      if (!groups.length) return { killed: [], recorded: 0, kept: 0 };
+      const live = g => Number.isSafeInteger(g.server) && g.server > 1 && g.server !== ownPid && isAlive(g.server);
+      const kept = groups.filter(live);
+      const killed = await sweep(groups.filter(g => !live(g)).map(g => g.pgid).filter(pgid => !kept.some(k => k.pgid === pgid)));
+      write(kept);
+      return { killed, recorded: groups.length, kept: kept.length };
     },
   };
 }

@@ -7,9 +7,13 @@
 // installer therefore prefers an npm that sits beside the running node (dev
 // runs, a full Node install), then an npm it unpacked before, and otherwise
 // downloads the pinned npm tarball and checks its size and sha512 integrity
-// before unpacking it. That npm installs hyperframes@<pinned> into a staging
-// folder under the runtime dir; npm verifies every package's integrity, and
-// the staged tree replaces node_modules only after the CLI version checks out.
+// before unpacking it. That npm runs `npm ci` against a lockfile shipped with
+// the app (cli-lock/package-lock.json: hyperframes@<pinned> and every
+// transitive package at an exact version with its sha512), so a later release
+// of any dependency is never picked up. The staged tree replaces node_modules
+// only after the CLI version checks out.
+// Regenerate the lockfile after a HYPERFRAMES_VERSION bump:
+//   npm install --package-lock-only --ignore-scripts --save-exact hyperframes@<version>
 
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -18,6 +22,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { ensureRuntime, HYPERFRAMES_VERSION, HyperframesError, runtimeLayout, RUNTIME_SIZES } from './render.mjs';
 import { createProcessTracker } from './tools.mjs';
+import CLI_LOCK from './cli-lock/package-lock.json' with { type: 'json' };
+
+/** The shipped lockfile and the package.json it belongs to. */
+export const CLI_LOCKFILE = CLI_LOCK;
+export const cliPackageJson = () => ({ name: CLI_LOCK.name, private: true, dependencies: { hyperframes: HYPERFRAMES_VERSION } });
 
 /** npm bundled with Node 24.22.1 (desktop/node-runtime.json); integrity from the registry, size measured. */
 export const NPM_TARBALL = Object.freeze({
@@ -26,9 +35,13 @@ export const NPM_TARBALL = Object.freeze({
   integrity: 'sha512-ztsxKxt/kkIaAs+2i0GU6I+DRmUdrNasxTZKJe9TCdSjKxlhah/4r/hl5ygMD6XAg1qZ9c2TNomR4qgOydp10g==',
   bytes: 3_002_869,
 });
-/** Registry fetches `npm install hyperframes@0.8.221` made on a cold cache (measured 2026-10-31; drives the progress bar only). */
-export const EXPECTED_PACKAGE_FETCHES = 206;
+/** Tarballs `npm ci` may fetch from the shipped lockfile (platform-only optional packages are skipped; drives the progress bar only). */
+export const EXPECTED_PACKAGE_FETCHES = Math.max(1, Object.values(CLI_LOCK.packages ?? {}).filter(entry => entry?.resolved && !entry.optional).length);
 export const INSTALL_TIMEOUT_MS = 15 * 60_000;
+/** The ~3 MB npm tarball: a stalled registry connection fails the job instead of hanging it. */
+export const NPM_DOWNLOAD_TIMEOUT_MS = 3 * 60_000;
+/** Leftover staging folders older than this are from a run that died (quit, crash) and are removed at startup. */
+export const STALE_STAGING_MS = INSTALL_TIMEOUT_MS + 5 * 60_000;
 
 /** Disk usage of a tree (bytes, lstat; symlinks not followed). */
 export function treeBytes(dir, fsImpl = fs) {
@@ -57,12 +70,14 @@ export function npmSource({ nodePath = process.execPath, toolsDir, fs: fsImpl = 
   return { kind: 'tarball', cliPath: cached, version: npmTarball.version, downloadBytes: npmTarball.bytes };
 }
 
-const child = ({ spawnImpl, command, args, cwd, env, signal, timeoutMs, onLine }) => new Promise((resolve, reject) => {
+const child = ({ spawnImpl, killImpl = process.kill, command, args, cwd, env, signal, timeoutMs, onLine, tracker }) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(new HyperframesError('cancelled', 'Cancelled before start.'));
   let proc;
   try { proc = spawnImpl(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); } catch (error) { return reject(new HyperframesError('spawn-failed', error.message)); }
+  // Recorded like render processes, so a quit mid-install leaves no npm/tar group behind (cleanupOrphans).
+  const tracked = tracker && proc?.pid ? tracker.track(proc.pid) : null;
   let tail = ''; let reason = null; const buffers = { stdout: '', stderr: '' };
-  const kill = sig => { try { process.kill(-proc.pid, sig); } catch { try { proc.kill(sig); } catch { /* gone */ } } };
+  const kill = sig => { try { killImpl(-proc.pid, sig); } catch { try { proc.kill(sig); } catch { /* gone */ } } };
   const stop = why => { if (reason) return; reason = why; kill('SIGTERM'); setTimeout(() => kill('SIGKILL'), 3_000).unref?.(); };
   const timer = setTimeout(() => stop('timeout'), timeoutMs);
   const onAbort = () => stop('cancelled');
@@ -73,7 +88,7 @@ const child = ({ spawnImpl, command, args, cwd, env, signal, timeoutMs, onLine }
     for (const line of lines) if (line) { try { onLine?.(line, stream); } catch { /* ignore */ } }
   };
   proc.stdout?.on('data', feed('stdout')); proc.stderr?.on('data', feed('stderr'));
-  const done = fn => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); fn(); };
+  const done = fn => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); void tracked?.finish().catch(() => {}); fn(); };
   proc.on('error', error => done(() => reject(new HyperframesError('spawn-failed', error.message))));
   proc.on('close', code => done(() => {
     if (reason) return reject(new HyperframesError(reason, reason === 'timeout' ? 'The install did not finish in time.' : 'Install cancelled.'));
@@ -82,28 +97,36 @@ const child = ({ spawnImpl, command, args, cwd, env, signal, timeoutMs, onLine }
   }));
 });
 
-async function downloadNpm({ toolsDir, fetchImpl, spawnImpl, signal, onProgress, fs: fsImpl, npmTarball: NPM = NPM_TARBALL }) {
+async function downloadNpm({ toolsDir, fetchImpl, spawnImpl, killImpl, signal, onProgress, fs: fsImpl, npmTarball: NPM = NPM_TARBALL, tracker, downloadTimeoutMs = NPM_DOWNLOAD_TIMEOUT_MS }) {
   const base = path.join(toolsDir, 'npm');
   fsImpl.mkdirSync(base, { recursive: true, mode: 0o700 });
   const archive = path.join(base, `.npm-${randomBytes(4).toString('hex')}.tgz`);
   const staging = path.join(base, `.staging-${randomBytes(4).toString('hex')}`);
   try {
-    const response = await fetchImpl(NPM.url, { signal, redirect: 'follow' });
+    const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(downloadTimeoutMs)].filter(Boolean));
+    const failed = error => {
+      if (signal?.aborted) return new HyperframesError('cancelled', 'Install cancelled.');
+      if (fetchSignal.aborted) return new HyperframesError('timeout', 'The npm download did not finish in time.');
+      return error instanceof HyperframesError ? error : new HyperframesError('download-failed', `npm download failed: ${error?.message ?? error}`);
+    };
+    let response;
+    try { response = await fetchImpl(NPM.url, { signal: fetchSignal, redirect: 'follow' }); } catch (error) { throw failed(error); }
     if (!response.ok || !response.body) throw new HyperframesError('download-failed', `npm download failed (${response.status}).`);
     const hash = createHash('sha512'); let received = 0; const out = fsImpl.createWriteStream(archive, { mode: 0o600 });
     try {
       for await (const chunk of response.body) {
+        if (fetchSignal.aborted) throw failed();
         received += chunk.length;
         if (received > NPM.bytes) throw new HyperframesError('integrity-failed', 'The npm download is larger than the pinned tarball.');
         hash.update(chunk);
         if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
         onProgress?.({ stage: 'npm-download', pct: Math.round((received / NPM.bytes) * 100), bytes: received, totalBytes: NPM.bytes });
       }
-    } finally { await new Promise(r => out.end(r)); }
+    } catch (error) { throw failed(error); } finally { await new Promise(r => out.end(r)); }
     const integrity = `sha512-${hash.digest('base64')}`;
     if (received !== NPM.bytes || integrity !== NPM.integrity) throw new HyperframesError('integrity-failed', 'The npm download did not match the pinned integrity hash.');
     fsImpl.mkdirSync(staging, { recursive: true, mode: 0o700 });
-    await child({ spawnImpl, command: '/usr/bin/tar', args: ['-xzf', archive, '-C', staging], cwd: base, env: { PATH: '/usr/bin:/bin' }, signal, timeoutMs: 120_000 });
+    await child({ spawnImpl, command: '/usr/bin/tar', args: ['-xzf', archive, '-C', staging], cwd: base, env: { PATH: '/usr/bin:/bin' }, signal, timeoutMs: 120_000, tracker, killImpl });
     if (!fsImpl.existsSync(path.join(staging, 'package', 'bin', 'npm-cli.js'))) throw new HyperframesError('install-failed', 'The npm archive has no npm-cli.js.');
     const target = path.join(base, NPM.version);
     fsImpl.rmSync(target, { recursive: true, force: true });
@@ -113,6 +136,21 @@ async function downloadNpm({ toolsDir, fetchImpl, spawnImpl, signal, onProgress,
     fsImpl.rmSync(archive, { force: true });
     fsImpl.rmSync(staging, { recursive: true, force: true });
   }
+}
+
+/** Remove staging leftovers (`.install-*`, `.old-*`, npm `.staging-*`, `.npm-*.tgz`) older than `maxAgeMs`. */
+export function removeStaleStaging({ toolsDir, fs: fsImpl = fs, now = Date.now, maxAgeMs = STALE_STAGING_MS }) {
+  const removed = [];
+  for (const [dir, pattern] of [[toolsDir, /^\.(install|old)-[0-9a-f]{8}$/], [path.join(toolsDir, 'npm'), /^\.(staging-[0-9a-f]{8}|npm-[0-9a-f]{8}\.tgz)$/]]) {
+    let entries;
+    try { entries = fsImpl.readdirSync(dir); } catch { continue; }
+    for (const name of entries) {
+      if (!pattern.test(name)) continue;
+      const full = path.join(dir, name);
+      try { if (now() - fsImpl.lstatSync(full).mtimeMs < maxAgeMs) continue; fsImpl.rmSync(full, { recursive: true, force: true }); removed.push(full); } catch { /* vanished */ }
+    }
+  }
+  return removed;
 }
 
 const installedVersion = (fsImpl, pkgDir) => { try { return JSON.parse(fsImpl.readFileSync(path.join(pkgDir, 'package.json'), 'utf8')).version; } catch { return null; } };
@@ -128,7 +166,7 @@ const installedVersion = (fsImpl, pkgDir) => { try { return JSON.parse(fsImpl.re
  */
 export async function installCli({
   appDataDir, confirm = false, nodePath = process.execPath, layout = runtimeLayout(appDataDir),
-  fetchImpl = globalThis.fetch, spawnImpl = spawn, onProgress, onLog, signal, timeoutMs = INSTALL_TIMEOUT_MS, fs: fsImpl = fs, now = Date.now, npmTarball = NPM_TARBALL,
+  fetchImpl = globalThis.fetch, spawnImpl = spawn, onProgress, onLog, signal, timeoutMs = INSTALL_TIMEOUT_MS, fs: fsImpl = fs, now = Date.now, npmTarball = NPM_TARBALL, tracker, downloadTimeoutMs, killImpl,
 }) {
   const source = npmSource({ nodePath, toolsDir: layout.toolsDir, fs: fsImpl, npmTarball });
   const plan = { method: source.kind, npmDownloadBytes: source.downloadBytes, downloadBytes: source.downloadBytes + RUNTIME_SIZES.cli.downloadBytes, diskBytes: RUNTIME_SIZES.cli.diskBytes, version: HYPERFRAMES_VERSION };
@@ -136,11 +174,13 @@ export async function installCli({
   const started = now();
   fsImpl.mkdirSync(layout.toolsDir, { recursive: true, mode: 0o700 });
   fsImpl.mkdirSync(layout.home, { recursive: true, mode: 0o700 });
-  const npmCli = source.kind === 'tarball' ? await downloadNpm({ toolsDir: layout.toolsDir, fetchImpl, spawnImpl, signal, onProgress, fs: fsImpl, npmTarball }) : source.cliPath;
+  const npmCli = source.kind === 'tarball' ? await downloadNpm({ toolsDir: layout.toolsDir, fetchImpl, spawnImpl, killImpl, signal, onProgress, fs: fsImpl, npmTarball, tracker, downloadTimeoutMs }) : source.cliPath;
   const staging = path.join(layout.toolsDir, `.install-${randomBytes(4).toString('hex')}`);
   fsImpl.mkdirSync(staging, { mode: 0o700 });
   try {
-    fsImpl.writeFileSync(path.join(staging, 'package.json'), JSON.stringify({ name: 'banana-studio-hyperframes-runtime', private: true }));
+    if (CLI_LOCK.packages?.['node_modules/hyperframes']?.version !== HYPERFRAMES_VERSION) throw new HyperframesError('install-failed', 'The shipped HyperFrames lockfile does not match the pinned version.');
+    fsImpl.writeFileSync(path.join(staging, 'package.json'), JSON.stringify(cliPackageJson()));
+    fsImpl.writeFileSync(path.join(staging, 'package-lock.json'), JSON.stringify(CLI_LOCK));
     const env = {
       PATH: [path.dirname(nodePath), '/usr/bin', '/bin'].join(':'), HOME: layout.home, TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8',
       npm_config_cache: path.join(layout.toolsDir, 'npm-cache'), npm_config_userconfig: path.join(layout.toolsDir, 'npmrc'),
@@ -148,8 +188,8 @@ export async function installCli({
     };
     let packages = 0;
     onProgress?.({ stage: 'install', pct: 0, packages, expectedPackages: EXPECTED_PACKAGE_FETCHES });
-    const args = [npmCli, 'install', '--prefix', staging, '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', '--progress=false', '--loglevel=http', `hyperframes@${HYPERFRAMES_VERSION}`];
-    await child({ spawnImpl, command: nodePath, args, cwd: staging, env, signal, timeoutMs, onLine: (line, stream) => {
+    const args = [npmCli, 'ci', '--prefix', staging, '--ignore-scripts', '--no-audit', '--no-fund', '--progress=false', '--loglevel=http'];
+    await child({ spawnImpl, killImpl, command: nodePath, args, cwd: staging, env, signal, timeoutMs, tracker, onLine: (line, stream) => {
       if (/\bhttp fetch GET 200\b/.test(line)) { packages += 1; onProgress?.({ stage: 'install', pct: Math.min(95, Math.round((packages / EXPECTED_PACKAGE_FETCHES) * 95)), packages, expectedPackages: EXPECTED_PACKAGE_FETCHES }); }
       onLog?.(line, stream);
     } });
@@ -181,6 +221,7 @@ export async function installCli({
  *   GET  → { status, job }
  *   POST { action: 'install-cli' | 'download-chrome', confirm: true } → 202 { job }
  *        without confirm → 409 { error, plan }
+ *   POST { action: 'cancel' } → 200 { cancelled, job }
  */
 export function createHyperframesRuntime({ appDataDir, nodePath = process.execPath, env = process.env, deps = {} }) {
   const layout = runtimeLayout(appDataDir);
@@ -190,10 +231,15 @@ export function createHyperframesRuntime({ appDataDir, nodePath = process.execPa
   const start = (kind, run) => {
     if (job?.state === 'running') throw new HyperframesError('busy', 'Another runtime job is running.');
     const current = { id: randomBytes(6).toString('hex'), kind, state: 'running', progress: { stage: 'starting', pct: 0 }, startedAt: Date.now(), result: null, error: null };
+    const abort = new AbortController();
+    Object.defineProperty(current, 'abort', { value: abort, enumerable: false });
     job = current;
-    run(p => { current.progress = p; })
+    run(p => { current.progress = p; }, abort.signal)
       .then(result => { current.state = 'done'; current.result = result; current.progress = { stage: 'done', pct: 100 }; })
-      .catch(error => { current.state = 'failed'; current.error = { code: error.code || 'failed', message: error.message }; });
+      .catch(error => {
+        const code = abort.signal.aborted ? 'cancelled' : error.code || 'failed';
+        current.state = 'failed'; current.error = { code, message: code === 'cancelled' ? 'Cancelled.' : error.message };
+      });
     return current;
   };
   const installPlan = () => {
@@ -211,20 +257,30 @@ export function createHyperframesRuntime({ appDataDir, nodePath = process.execPa
     layout, tracker,
     status,
     get job() { return job; },
-    cleanupOrphans: () => tracker.cleanupOrphans(),
+    cleanupOrphans: async () => {
+      const result = await tracker.cleanupOrphans();
+      return { ...result, removedStaging: removeStaleStaging({ toolsDir: layout.toolsDir, fs: deps.fs ?? fs }) };
+    },
     installCli: ({ confirm } = {}) => {
       if (confirm !== true) throw new HyperframesError('confirm-required', 'Installing the HyperFrames CLI needs confirmation.');
-      return start('install-cli', onProgress => installCli({ appDataDir, confirm: true, nodePath, layout, onProgress, ...deps.install }));
+      return start('install-cli', (onProgress, signal) => installCli({ appDataDir, confirm: true, nodePath, layout, onProgress, signal, tracker, ...deps.install }));
     },
     downloadChrome: ({ confirm } = {}) => {
       if (confirm !== true) throw new HyperframesError('confirm-required', 'Downloading Chrome needs confirmation.');
-      return start('download-chrome', onProgress => ensureRuntime({ home: layout.home, cliPath: layout.cliPath, nodePath, env, download: true, tracker, onProgress, ...deps.ensure }));
+      return start('download-chrome', (onProgress, signal) => ensureRuntime({ home: layout.home, cliPath: layout.cliPath, nodePath, env, download: true, tracker, onProgress, signal, ...deps.ensure }));
+    },
+    /** Stops the running install/download job (its npm, tar or CLI process group is killed). */
+    cancel: () => {
+      if (job?.state !== 'running') return false;
+      job.abort.abort();
+      return true;
     },
     route: async (req, res) => {
       try {
         if (req.method === 'GET') return res.status(200).json({ status: await status(), job, plans: await plans() });
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed.' });
         const { action, confirm } = req.body || {};
+        if (action === 'cancel') return res.status(200).json({ cancelled: service.cancel(), job });
         if (action !== 'install-cli' && action !== 'download-chrome') return res.status(400).json({ error: 'Unknown action.' });
         if (confirm !== true) return res.status(409).json({ error: 'Confirmation required.', code: 'confirm-required', plan: (await plans())[action] });
         const started = action === 'install-cli' ? service.installCli({ confirm }) : service.downloadChrome({ confirm });
