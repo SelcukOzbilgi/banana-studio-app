@@ -4,7 +4,7 @@
  * with their lock flags. The desktop server turns it into a plan-engine format
  * (desktop/server/contentFactory/styles/format.mjs); the panel edits it.
  * Pure module (erasable TypeScript only): Node imports it without a build step. */
-import { BOGAZ_DUELLOSU, type FactoryLanguage, type FormatBeat, type FormatCard, type RecipeField } from './formats.ts';
+import { BOGAZ_DUELLOSU, findFormat, type FactoryLanguage, type FormatBeat, type FormatCard, type RecipeField } from './formats.ts';
 
 export const STYLE_SCHEMA_VERSION = 1;
 export const STYLE_FIELDS: readonly RecipeField[] = ['tempo', 'hook', 'camera', 'captions', 'audio', 'look'];
@@ -192,4 +192,12 @@ export function styleAsFormatCard(style: CustomStyle, language: FactoryLanguage,
   };
 }
 
-export const isSavedStyleId = (id: unknown): id is string => typeof id === 'string' && /^style_[a-zA-Z0-9_-]{1,80}$/.test(id);
+/** The card the panel shows for a draft: its own style in the custom/suggest/reel modes, else the preset. */
+export function draftFormatCard(fields: { styleMode: string; formatId: string | null; style?: CustomStyle | null }, language: FactoryLanguage): FormatCard | null {
+  if (fields.style && (fields.styleMode === 'custom' || fields.styleMode === 'suggest' || fields.styleMode === 'reel')) {
+    return styleAsFormatCard(fields.style, language, fields.style.baseFormatId ? findFormat(fields.style.baseFormatId) ?? null : null);
+  }
+  return findFormat(fields.formatId) ?? null;
+}
+
+export const isSavedStyleId =(id: unknown): id is string => typeof id === 'string' && /^style_[a-zA-Z0-9_-]{1,80}$/.test(id);

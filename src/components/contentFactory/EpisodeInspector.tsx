@@ -1,7 +1,8 @@
 import React from 'react';
 import { CircleDollarSign, Clapperboard, Film, Images, Music, Scissors, Trophy, type LucideIcon } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
-import { estimateSceneCount, findFormat, videoBeatCount, type FactoryLanguage } from '../../lib/contentFactory/formats';
+import { estimateSceneCount, videoBeatCount, type FactoryLanguage } from '../../lib/contentFactory/formats';
+import { draftFormatCard } from '../../lib/contentFactory/styles';
 import type { DraftFields, FactoryProject, FactoryStepId } from '../../lib/contentFactory/project';
 import { formatSavedAt, formatSeconds, formatUsd, t } from '../../lib/contentFactory/i18n';
 import { Badge, CARD_CLASS } from './ui';
@@ -9,7 +10,7 @@ import { costNoteKeys, type FactoryCostSummary } from './StepRail';
 
 /** Fork: right column — what this episode is, which model writes, how it is paid. */
 export function EpisodeInspector({ language, fields, project, cost }: { language: FactoryLanguage; fields: DraftFields; project: FactoryProject | null; cost?: FactoryCostSummary }) {
-  const format = findFormat(fields.formatId) ?? null;
+  const format = draftFormatCard(fields, language);
   const rows: [string, React.ReactNode][] = [
     [t(language, 'inspector.format'), format?.title ?? t(language, 'inspector.noFormat')],
     [t(language, 'inspector.duration'), formatSeconds(language, fields.durationSec)],
