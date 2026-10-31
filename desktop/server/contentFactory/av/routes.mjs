@@ -18,7 +18,7 @@ export const MIX_MESSAGES = Object.freeze({
   invalid: { tr: 'Geçersiz istek.', en: 'Invalid request.' },
   invalid_setting: { tr: 'Ayar aralık dışında.', en: 'The setting is out of range.' },
   invalid_trim: { tr: 'Kırpma aralığı geçersiz: çıkış, girişten sonra olmalı.', en: 'Invalid trim: the out point must come after the in point.' },
-  invalid_source: { tr: 'Dosya kütüphanede yok ya da desteklenen bir ses dosyası değil (mp3, wav, m4a, aac, ogg, flac).', en: 'The file is not in the library or is not a supported audio file (mp3, wav, m4a, aac, ogg, flac).' },
+  invalid_source: { tr: 'Dosya kütüphanede yok ya da desteklenen bir ses dosyası değil (mp3, wav, m4a).', en: 'The file is not in the library or is not a supported audio file (mp3, wav, m4a).' },
   unknown_track: { tr: 'Bu ses izi planda yok.', en: 'This track is not in the plan.' },
   not_video_scene: { tr: 'Bu sahne video sahnesi değil.', en: 'This scene is not a video scene.' },
   conflict: { tr: 'Ses ayarları başka yerde değişti; yeniden yüklendi.', en: 'The sound settings changed elsewhere; reloaded.' },

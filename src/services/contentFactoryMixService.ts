@@ -36,7 +36,7 @@ export const changeMix = (projectId: string, change: MixChange, lang?: FactoryLa
 /** Copies a file the user chose into the audio library. Returns its storage path. */
 export async function uploadToLibrary(prefix: string, file: File): Promise<string> {
   const name = libraryFileName(file.name, Date.now());
-  if (!name) throw new FactoryRequestError(400, 'invalid_source', 'Unsupported audio file.', { tr: 'Desteklenmeyen ses dosyası (mp3, wav, m4a, aac, ogg, flac).', en: 'Unsupported audio file (mp3, wav, m4a, aac, ogg, flac).' });
+  if (!name) throw new FactoryRequestError(400, 'invalid_source', 'Unsupported audio file.', { tr: 'Desteklenmeyen ses dosyası (mp3, wav, m4a).', en: 'Unsupported audio file (mp3, wav, m4a).' });
   if (!file.size || file.size > LIBRARY_MAX_BYTES) throw new FactoryRequestError(413, 'too_large', 'The file is empty or larger than 200 MB.', { tr: 'Dosya boş ya da 200 MB\'tan büyük.', en: 'The file is empty or larger than 200 MB.' });
   const storagePath = `${prefix}${name}`;
   const { error } = await supabase.storage.from('media').upload(storagePath, file, { contentType: file.type || 'application/octet-stream', upsert: false });

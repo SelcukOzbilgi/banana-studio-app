@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, Loader2, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
-import { formatUsd, t } from '../../lib/contentFactory/i18n';
+import { formatSeconds, formatUsd, t } from '../../lib/contentFactory/i18n';
 import { cartGroups, meterShares, type CartBudget } from '../../lib/contentFactory/production';
 import { BlockerHint } from './ui';
 import type { CartController } from './useProduction';
@@ -74,7 +74,7 @@ export function CartDialog({ language, cart }: { language: FactoryLanguage; cart
           </h3>
           <ul className="divide-y divide-white/[0.05] rounded-lg border border-white/[0.06] bg-black/15">
             {group.lines.map(line => <li key={line.itemId} className="flex items-center gap-2 px-2.5 py-1.5">
-              <span className="min-w-0 flex-1 truncate text-gray-200">{line.label}{line.regenerate && <span className="ml-1.5 text-[10.5px] text-violet-300">{t(language, 'cart.regenerate')} · v{line.n}</span>}</span>
+              <span className="min-w-0 flex-1 truncate text-gray-200">{line.label}{line.seconds ? <span className="ml-1.5 text-[10.5px] tabular-nums text-cyan-300/80">{formatSeconds(language, line.seconds)}</span> : null}{line.regenerate && <span className="ml-1.5 text-[10.5px] text-violet-300">{t(language, 'cart.regenerate')} · v{line.n}</span>}</span>
               <span className={`shrink-0 text-[10px] ${line.verified ? 'text-emerald-300/80' : 'text-amber-300/80'}`}>{t(language, line.verified ? 'cart.verified' : 'cart.unverified')}</span>
               <span className="w-[60px] shrink-0 text-right tabular-nums text-gray-300">{formatUsd(language, line.estimateUsd)}</span>
               <button type="button" onClick={() => cart.toggleLine(line.itemId)} disabled={busy} aria-label={t(language, 'cart.remove', { label: line.label })} className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-gray-500 hover:bg-white/5 hover:text-gray-200"><X size={12} /></button>

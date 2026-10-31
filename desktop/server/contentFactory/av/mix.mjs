@@ -16,7 +16,8 @@
 
 export const MIX_VERSION = 1;
 export const TRACK_ROLES = Object.freeze(['narration', 'sfx', 'music']);
-export const AUDIO_FILE = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
+// The app's local media server plays these three (desktop/server/http.mjs); others would download, not play.
+export const AUDIO_FILE = /\.(mp3|wav|m4a)$/i;
 /** Defaults per role, the same mix planTimeline.mjs used (music 0.8 and ducked under the voice, sfx 0.9). */
 export const ROLE_DEFAULTS = Object.freeze({
   narration: Object.freeze({ gain: 1, duck: false, duckLevel: 0.35, fadeInSec: 0, fadeOutSec: 0, loop: false }),

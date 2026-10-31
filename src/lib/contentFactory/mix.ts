@@ -42,8 +42,8 @@ export type MixChange =
   | { op: 'source'; trackId: string; storagePath: string; name?: string }
   | { op: 'clearSource'; trackId: string };
 
-export const AUDIO_ACCEPT = '.mp3,.wav,.m4a,.aac,.ogg,.flac,audio/mpeg,audio/wav,audio/mp4,audio/aac,audio/ogg,audio/flac';
-const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac)$/i;
+export const AUDIO_ACCEPT = '.mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4';
+const AUDIO_EXT = /\.(mp3|wav|m4a)$/i;
 export const LIBRARY_MAX_BYTES = 200 * 1024 * 1024;
 export const PLAYBACK_RATE: readonly [number, number] = [0.25, 4];
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
@@ -52,7 +52,7 @@ const round3 = (value: number) => Math.round(value * 1000) / 1000;
 export function libraryFileName(name: string, now: number): string | null {
   const match = AUDIO_EXT.exec(name);
   if (!match) return null;
-  const stem = name.slice(0, match.index).normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^[-_.]+|[-_.]+$/g, '').slice(0, 60) || 'audio';
+  const stem = name.slice(0, match.index).replace(/ı/g, 'i').replace(/İ/g, 'I').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/^[-_.]+|[-_.]+$/g, '').slice(0, 60) || 'audio';
   return `${stem}-${now.toString(36)}${match[0].toLowerCase()}`;
 }
 
