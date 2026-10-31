@@ -5,6 +5,7 @@ import type { ProviderAvailability } from '../lib/providers';
 import { getProviderAvailability } from '../services/providerRouting';
 import { ENHANCE_MODEL_OPTIONS, enhanceModelUnavailableReason, getEnhanceModelOption, type EnhanceModelSlot } from '../lib/prompts/enhanceModel';
 import { loadEnhanceTextModels, selectEnhanceTextModel, useEnhanceModelState } from '../services/enhanceModelService';
+import { ariaDisabled, badgeStatusMessages, badgeTriggerLabel, canChooseOption, initialMenuIndex, nextMenuIndex } from './enhanceModelBadgeState';
 
 // Same event AI settings fire after a provider key or route change.
 const PROVIDER_ROUTES_EVENT = 'banana-provider-routes-changed';
@@ -80,7 +81,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
     setIsOpen(true);
   };
   const choose = async (index: number) => {
-    if (reasonFor(index) || isSaving || disabled) return;
+    if (!canChooseOption(reasonFor(index), isSaving, disabled)) return;
     const next = ENHANCE_MODEL_OPTIONS[index].model;
     if (next === selected.model && !saveError) { close(true); return; }
     setIsSaving(true);
@@ -106,8 +107,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
     position();
     // Focus the current choice, or the first usable one, once the menu exists.
     const frame = requestAnimationFrame(() => {
-      const current = ENHANCE_MODEL_OPTIONS.indexOf(selected);
-      const target = enabledIndexes.includes(current) ? current : enabledIndexes[0] ?? current;
+      const target = initialMenuIndex(ENHANCE_MODEL_OPTIONS.indexOf(selected), enabledIndexes);
       itemRefs.current[target]?.focus({ preventScroll: true });
     });
     window.addEventListener('resize', position);
@@ -121,26 +121,17 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
     event.stopPropagation();
     if (event.key === 'Escape') { event.preventDefault(); close(true); return; }
     if (event.key === 'Tab') { close(true); return; }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const current = itemRefs.current.findIndex(element => element === document.activeElement);
+    const next = nextMenuIndex(event.key, current, ENHANCE_MODEL_OPTIONS.length);
+    if (next === null) return;
     event.preventDefault();
-    // Disabled items stay focusable so screen readers can read why.
-    const count = ENHANCE_MODEL_OPTIONS.length;
-    const current = Math.max(0, itemRefs.current.findIndex(element => element === document.activeElement));
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
-      : (current + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
     itemRefs.current[next]?.focus({ preventScroll: true });
   };
 
   // Status lives outside role="menu": a menu may only hold its items.
-  const statusMessages = [
-    isSaving ? 'Kaydediliyor…' : null,
-    saveError ?? null,
-    enhanceState.loadError,
-    availability.status === 'loading' ? 'Sağlayıcı durumu kontrol ediliyor…' : null,
-    availability.status === 'error' ? `Sağlayıcı durumu okunamadı: ${availability.message} Yine de seçebilirsin; Enhance göndermeden önce yeniden kontrol eder.` : null,
-  ].filter((message): message is string => !!message);
+  const statusMessages = badgeStatusMessages({ isSaving, saveError, loadError: enhanceState.loadError, availability });
   const warning = selectedReason || saveError || enhanceState.loadError;
-  const triggerLabel = `${title}: ${selected.label} · ${selected.detail}${warning ? ` (${warning})` : ''}. Değiştirmek için aç.`;
+  const triggerLabel = badgeTriggerLabel(title, selected, warning);
   return (
     <>
       <button
@@ -151,7 +142,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
-        aria-disabled={disabled || undefined}
+        aria-disabled={ariaDisabled(disabled)}
         onClick={event => { event.stopPropagation(); if (isOpen) close(false); else open(); }}
         onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); event.stopPropagation(); open(); }
@@ -187,7 +178,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
                     ref={element => { itemRefs.current[index] = element; }}
                     role="menuitemradio"
                     aria-checked={checked}
-                    aria-disabled={reason || isSaving ? true : undefined}
+                    aria-disabled={ariaDisabled(!!reason || isSaving)}
                     aria-describedby={reason ? reasonId : undefined}
                     tabIndex={-1}
                     onClick={() => { void choose(index); }}
