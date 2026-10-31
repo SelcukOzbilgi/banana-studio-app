@@ -1,6 +1,7 @@
 import { modelRoutes } from '../../src/lib/providers.ts';
 import { sanitizeStyleLock } from '../../src/lib/styleLock/styleLock.ts';
 import { isEnhanceModelSlot, isEnhanceTextModel, sanitizeEnhanceTextModels } from '../../src/lib/prompts/enhanceModel.ts';
+import { contentFactoryRpc, isContentFactoryRpc } from './contentFactory/projects.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -133,6 +134,8 @@ export class LocalWorkspace {
       if(!isEnhanceModelSlot(args.p_slot)||!isEnhanceTextModel(args.p_model))throw new Error('Unsupported Enhance model choice.');
       const saved={...sanitizeEnhanceTextModels(this.setting('enhanceTextModels')),[args.p_slot]:args.p_model};this.setting('enhanceTextModels',saved);return saved;
     }
+    // Fork: Content Factory drafts and panel settings (desktop/server/contentFactory).
+    if(isContentFactoryRpc(name))return contentFactoryRpc(this,name,args);
     if(name==='get_gallery_search_people')return this.all('generations').filter(row=>!args.p_after_id||row.id>args.p_after_id).sort((a,b)=>a.id.localeCompare(b.id)).slice(0,args.p_limit||500).map(row=>({id:row.id,people:[...new Set((row.reference_images||[]).map(r=>r.personName).filter(Boolean))]}));
     if(!trusted)throw new Error('This operation belongs to the local worker.');
     return this.workerRpc(name,args);
