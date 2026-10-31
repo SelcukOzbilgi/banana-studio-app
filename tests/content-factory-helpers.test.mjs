@@ -5,7 +5,7 @@ import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, videoBeatCount } from '
 import {
   applyDraftPatch, defaultDraftFields, diffDraft, draftIssues, episodeLabel, rebaseDraft, sameDraft, sanitizeDraftPatch, summarizeProject,
 } from '../src/lib/contentFactory/project.ts';
-import { stepViews, launcherView, nextStep, IMPLEMENTED_STEPS } from '../src/lib/contentFactory/steps.ts';
+import { stepViews, launcherView, nextStep, IMPLEMENTED_STEPS, productionActivity, reachedStep, recordProgress } from '../src/lib/contentFactory/steps.ts';
 import { factoryKeyAction } from '../src/lib/contentFactory/shortcutScope.ts';
 import { placeholderOverlay, previewScenes, sceneIndexAt } from '../src/lib/contentFactory/preview.ts';
 
@@ -113,11 +113,41 @@ test('step rail: setup is current; every step is built', () => {
 });
 
 test('launcher counts drafts and picks the latest', () => {
-  assert.deepEqual(launcherView(null), { tone: 'idle', draftCount: 0, latest: null });
+  assert.deepEqual(launcherView(null), { tone: 'idle', draftCount: 0, latest: null, count: 0 });
   const a = { id: 'a', status: 'draft', updatedAt: 1 }, b = { id: 'b', status: 'draft', updatedAt: 5 };
   const view = launcherView([a, b]);
   assert.equal(view.draftCount, 2);
   assert.equal(view.latest.id, 'b');
+});
+
+test('launcher states: planning, waiting at the cap, error, running, done', () => {
+  const p = (id, extra) => ({ id, status: 'draft', updatedAt: 1, step: 'frames', ...extra });
+  assert.equal(launcherView([p('a', { activity: { running: 2, waiting: 0, failed: 0 } })], true).tone, 'planning');
+  assert.deepEqual(launcherView([p('a', { activity: { running: 2, waiting: 1, failed: 1 } })]).tone, 'waiting');
+  assert.equal(launcherView([p('a', { activity: { running: 2, waiting: 0, failed: 1 } })]).tone, 'error');
+  const running = launcherView([p('a', { activity: { running: 2, waiting: 0, failed: 0 } }), p('b', { activity: { running: 1, waiting: 0, failed: 0 } })]);
+  assert.deepEqual([running.tone, running.count], ['running', 3]);
+  assert.equal(launcherView([p('a', { step: 'done' })]).tone, 'done');
+  assert.deepEqual(productionActivity({ items: {
+    'still:s1': { attempts: [{ status: 'failed' }, { status: 'running' }] },
+    'still:s2': { attempts: [{ status: 'paused_budget' }] },
+    'still:s3': { attempts: [{ status: 'failed' }] },
+    'still:s4': { attempts: [{ status: 'done' }] },
+  } }), { running: 1, waiting: 1, failed: 1 });
+  assert.deepEqual(productionActivity(null), { running: 0, waiting: 0, failed: 0 });
+});
+
+test('the rail follows real progress: plan, every still, every clip', () => {
+  const plan = { scenes: [{ id: 's1', kind: 'still' }, { id: 's2', kind: 'video' }] };
+  const done = { attempts: [{ status: 'done' }] };
+  assert.equal(reachedStep(recordProgress({ step: 'setup' })), 'setup');
+  assert.equal(reachedStep(recordProgress({ step: 'setup', planState: { plan } })), 'plan');
+  assert.equal(reachedStep(recordProgress({ step: 'frames', planState: { plan }, production: { items: { 'still:s1': done } } })), 'frames');
+  assert.equal(reachedStep(recordProgress({ step: 'frames', planState: { plan }, production: { items: { 'still:s1': done, 'still:s2': done } } })), 'video');
+  assert.equal(reachedStep(recordProgress({ step: 'frames', planState: { plan }, production: { items: { 'still:s1': done, 'still:s2': done, 'video:s2': done } } })), 'audio');
+  const slideshow = { scenes: [{ id: 's1', kind: 'still' }] };
+  assert.equal(reachedStep(recordProgress({ step: 'frames', planState: { plan: slideshow }, production: { items: { 'still:s1': done } } })), 'audio', 'no video scene: Video is skipped');
+  assert.equal(reachedStep(recordProgress({ step: 'done', planState: { plan } })), 'done', 'never moves back');
 });
 
 test('keyboard scope: Escape closes, ⌘S saves, everything else is contained; foreign menus keep their keys', () => {

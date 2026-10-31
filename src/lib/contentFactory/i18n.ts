@@ -13,6 +13,10 @@ const TR = {
   'launcher.planning': 'Plan yazılıyor',
   'launcher.planDone': 'Plan hazır',
   'launcher.planFailed': 'Plan yazılamadı',
+  'launcher.running': '{count} iş üretiliyor',
+  'launcher.waiting': '{count} iş onay bekliyor',
+  'launcher.error': '{count} iş hata verdi',
+  'launcher.done': 'Bölüm bitti',
 
   'panel.back': 'Galeri',
   'panel.close': 'Content Factory\'yi kapat',
@@ -49,6 +53,7 @@ const TR = {
   'step.montage': 'Montaj',
   'step.done': 'Bitti',
   'step.now': 'şu an',
+  'step.next': 'Sonraki adım: {step}',
   'step.list': 'Adımlar',
 
   'cost.title': 'Maliyet',
@@ -722,6 +727,10 @@ const EN: Record<MessageKey, string> = {
   'launcher.planning': 'Writing the plan',
   'launcher.planDone': 'Plan ready',
   'launcher.planFailed': 'Plan failed',
+  'launcher.running': '{count} jobs generating',
+  'launcher.waiting': '{count} jobs need approval',
+  'launcher.error': '{count} jobs failed',
+  'launcher.done': 'Episode finished',
 
   'panel.back': 'Gallery',
   'panel.close': 'Close Content Factory',
@@ -758,6 +767,7 @@ const EN: Record<MessageKey, string> = {
   'step.montage': 'Montage',
   'step.done': 'Done',
   'step.now': 'now',
+  'step.next': 'Next step: {step}',
   'step.list': 'Steps',
 
   'cost.title': 'Cost',

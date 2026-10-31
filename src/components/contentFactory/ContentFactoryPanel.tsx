@@ -21,6 +21,7 @@ import { BlockerHint, Segmented } from './ui';
 import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
+import { nextStep, reachedStep } from '../../lib/contentFactory/steps';
 import { clipsKey, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
 import { mixKey, soundProgress } from '../../lib/contentFactory/mix';
 import { FramesStep } from './FramesStep';
@@ -97,6 +98,13 @@ export default function ContentFactoryPanel() {
   const montageOpen = viewing === 'montage' || viewing === 'done';
   const montage = useMontage(projectId, language, montageOpen);
   const renderCount = montage.view?.renders.length ?? 0;
+  // The rail follows the work itself (every still → Video, every clip or no clip → Ses), not only the saved step.
+  const planScenes = editor.plan?.scenes ?? [];
+  const progressStep = draft.project ? reachedStep({
+    step: draft.project.step, hasPlan: planScenes.length > 0,
+    stills: { done: stillProgress.done, total: planScenes.length },
+    clips: { done: clipProgress.done, total: planScenes.filter(scene => scene.kind === 'video').length },
+  }) : null;
   const railSubtitle = stillProgress.total || renderCount ? {
     ...(stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : {}),
     ...(clipProgress.total ? { video: t(language, 'video.railSub', { done: clipProgress.done, total: clipProgress.total }) }
@@ -231,7 +239,7 @@ export default function ContentFactoryPanel() {
         <span className="h-4 w-px bg-white/10" aria-hidden="true" />
         <h2 className="truncate text-[16px] font-bold tracking-tight text-white">{title}</h2>
         <WorksPicker language={language} projects={ui.projects} currentId={draft.project?.id ?? null} currentSeriesId={draft.project?.seriesId ?? null}
-          onOpen={id => { void draft.open(id); setViewing('setup'); }} onNew={seriesId => { void draft.startNew(seriesId); setViewing('setup'); }} onDelete={draft.remove} />
+          onOpen={id => { void draft.open(id); setViewing(ui.projects?.find(project => project.id === id)?.step ?? 'setup'); }} onNew={seriesId => { void draft.startNew(seriesId); setViewing('setup'); }} onDelete={draft.remove} />
       </div>
       <div className="flex items-center gap-2">
         <span role="status" aria-live="polite" key={saveLabel} className={`cf-saved flex items-center gap-1 text-[11.5px] ${draft.saveState === 'error' ? 'text-red-300' : draft.project && !draft.dirty ? 'text-emerald-300' : 'text-gray-500'}`}>
@@ -259,16 +267,16 @@ export default function ContentFactoryPanel() {
     {latest && <div className="flex items-center gap-3 border-b border-white/[0.07] bg-gradient-to-r from-violet-500/[0.08] to-transparent px-4 py-2 text-[11.5px]">
       <span className="font-semibold text-violet-200">{t(language, 'panel.resume')}</span>
       <span className="truncate text-gray-400">{t(language, 'panel.resumeBody', { title: latest.title, step: t(language, `step.${latest.step}` as const) })}</span>
-      <button type="button" onClick={() => void draft.open(latest.id)} className="ml-auto shrink-0 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-200 hover:bg-violet-500/20">{t(language, 'panel.resumeAction')}</button>
+      <button type="button" onClick={() => { void draft.open(latest.id); setViewing(latest.step); }} className="ml-auto shrink-0 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-200 hover:bg-violet-500/20">{t(language, 'panel.resumeAction')}</button>
     </div>}
 
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)]">
       <div className="cf-scroll hidden min-h-0 overflow-y-auto border-r border-white/[0.07] p-3 md:block">
-        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} />
+        <StepRail language={language} projectStep={progressStep} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} />
       </div>
       <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_var(--cf-aside)] lg:overflow-hidden">
         <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
-          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} /></div>
+          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={progressStep} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} /></div>
           <div key={viewing} className="cf-step-in mx-auto max-w-[1040px]">
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
@@ -306,6 +314,13 @@ export default function ContentFactoryPanel() {
                           onGoMontage={() => setViewing('montage')} onGoPlan={() => setViewing('plan')}
                           onOpenProject={project => { void draft.open(project.id); void refreshFactoryProjects(); setViewing(project.step === 'montage' ? 'montage' : project.planState ? 'plan' : 'setup'); }} />
                         : null}
+            {/* Plan → Kareler → Video → Ses → Montaj: one way forward under each production step (the rail stays free to jump). */}
+            {!draft.loading && editor.plan && (['plan', 'frames', 'video', 'audio'] as FactoryStepId[]).includes(viewing) && <div className="mt-6 flex justify-end border-t border-white/[0.07] pt-4">
+              <button type="button" onClick={() => setViewing(nextStep(viewing, 1))}
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 px-3.5 text-[12.5px] text-gray-200 hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+                {t(language, 'step.next', { step: t(language, `step.${nextStep(viewing, 1)}` as const) })}<ArrowRight size={14} />
+              </button>
+            </div>}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">

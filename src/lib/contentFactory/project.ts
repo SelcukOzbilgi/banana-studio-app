@@ -71,6 +71,8 @@ export interface ProjectSummary {
   step: FactoryStepId;
   status: 'draft';
   updatedAt: number;
+  /** Paid jobs of this episode (launcher states); absent on summaries built from a bare draft. */
+  activity?: { running: number; waiting: number; failed: number };
 }
 
 export type DraftPatch = Partial<DraftFields>;
