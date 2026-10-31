@@ -1,0 +1,128 @@
+{
+  "input": {
+    "source": "bogaz-duellosu-plan.json",
+    "formatId": "bogaz-duellosu",
+    "provider": "claude",
+    "lang": "tr",
+    "model": "claude-opus-5-5 · Claude Code CLI (abonelik)",
+    "reviseRun": false
+  },
+  "critique": {
+    "verdict": "revise",
+    "score": 7,
+    "summary": "Plan sağlam: süreler format beat'leriyle birebir (toplam 30,0 s), 12 sahne ve 3 video sahnesi var, anlatımlar sahnelerine sığıyor, yakalar ve dönüm noktaları doğru. Revizyon gerektiren sorunlar şunlar: iki çarpışma sahnesinde drop/bass temas karesine denk gelmiyor, video prompt'larında yüz ve kıyafetin sabit kalacağı yazılmamış, Poyraz'ın görünüşü bilinen bir anime arketipine fazla yakın.",
+    "findings": [
+      {
+        "sceneId": "s05",
+        "severity": "major",
+        "rule": "Bass hit ve beyaz flaş çarpışma sahnelerinde temas karesine denk gelmeli; drop #1 9.0 s'de",
+        "problem": "musicCue 'drop #1 on contact (9.0s)' diyor ama speedRamp'e göre temas sahnenin 1.0 s'sinde, yani 10.0 s'de. Drop sahne başında, temastan 1 s önce patlıyor. Ayrıca sfx listesinde white_flash_whoosh yok.",
+        "suggestion": "Drop 9.0 s'de kesmeyle birlikte koşunun başlangıcına otursun. Teması 140 BPM grid'ine çekin: speedRamp '50% at 0.0–0.9s → 125% at 1.3s contact' (≈10.29 s). musicCue: 'drop #1 at cut 9.0s, bass hit + 2-frame white flash on contact 10.29s'. sfx'e white_flash_whoosh ekleyin."
+      },
+      {
+        "sceneId": "s09",
+        "severity": "major",
+        "rule": "Bass hit ve beyaz flaş temas karesinde; drop #2 18.0 s'de",
+        "problem": "musicCue drop #2'yi 18.0 s'ye koyuyor, ama temas 1.2 s'de (19.2 s). En büyük bass temas anına denk gelmiyor ve 19.2 s grid üzerinde değil.",
+        "suggestion": "speedRamp '50% at 0.0–0.9s → 125% at 1.3s contact' (≈19.29 s, grid üzerinde). musicCue: 'drop #2 at cut 18.0s as Lodos breaches, biggest bass + white flash on contact 19.29s'."
+      },
+      {
+        "sceneId": "s05",
+        "severity": "major",
+        "rule": "Video sahnelerinde yüzler ve kıyafetlerin sabit kalacağı yazılmalı",
+        "problem": "videoPrompt yalnızca taraf ve renkleri sabitliyor. Yüz, saç ve kıyafet sabitliği yazılmamış; hızlı koşu ve takipte kimlik kayabilir.",
+        "suggestion": "videoPrompt sonunu şöyle değiştirin: \"Keep both characters' faces, hairstyles, outfits and weapons identical to the first frame; Poyraz stays teal-white on the left, Lodos stays orange-red on the right; bridge structure stable; no camera rotation.\""
+      },
+      {
+        "sceneId": "s09",
+        "severity": "major",
+        "rule": "Video sahnelerinde yüzler ve kıyafetlerin sabit kalacağı yazılmalı",
+        "problem": "videoPrompt'ta yalnızca 'Keep sides consistent, colours never swap' var. Orbit ve crash zoom kimlik kaymasını en çok tetikleyen hareketler, ama yüz ve kıyafet sabitliği belirtilmemiş.",
+        "suggestion": "Şunu ekleyin: \"Faces, hairstyles, outfits and weapons of Poyraz and Lodos stay identical to the first frame throughout the orbit and crash zoom; Poyraz teal-white from the left, Lodos orange-red from the right.\""
+      },
+      {
+        "sceneId": null,
+        "severity": "major",
+        "rule": "Karakterler ORİJİNAL olmalı; bilinen anime karakterine benzememeli",
+        "problem": "Poyraz'daki 'kısa dikenli gümüş-beyaz saç + buz kılıcı + beyaz uzun ceket + turkuaz atkı' kombinasyonu, bilinen buz kılıçlı beyaz saçlı bir shōnen karakterine (Bleach/Hitsugaya arketipi) çok yakın. Görüntü modeli bu tanımla o yüze kayabilir.",
+        "suggestion": "char_poyraz saçı: \"shoulder-length straight ash-silver hair tied in a short low tail, shaved undercut sides with a single teal streak\". Anchor: \"ash-silver low tail with undercut and one teal streak\". lockedLook'a şunu ekleyin: \"thin vertical frost-scar mark under the left eye\". Ceket ve atkı kalabilir."
+      },
+      {
+        "sceneId": "s01",
+        "severity": "minor",
+        "rule": "Video sahnelerinde yüzler ve kıyafetlerin sabit kalacağı yazılmalı",
+        "problem": "Kıyafet ve renk sabitliği belirtilmiş, yüz ve saç sabitliği eksik.",
+        "suggestion": "\"Keep both characters' outfits, colours and sides\" → \"Keep both characters' faces, hairstyles, outfits, colours and sides\"."
+      },
+      {
+        "sceneId": "s11",
+        "severity": "minor",
+        "rule": "Poz tutarlılığı / anlaşılır imagePrompt",
+        "problem": "'Poyraz kneeling but standing up' çelişkili bir poz tarifi; model kararsız bir figür çizebilir.",
+        "suggestion": "\"Poyraz rising from one knee on the European quay on the left beside Ortaköy Mosque, sword planted in the stone\"."
+      },
+      {
+        "sceneId": "s12",
+        "severity": "minor",
+        "rule": "Avrupa yakası solda, Asya yakası sağda; landmark imagePrompt'ta adıyla geçmeli",
+        "problem": "imagePrompt 'a steel bridge tower' diyor, landmarksInFrame ise 'bridge European tower'. Hangi kule olduğu ve yakaların yönü belirsiz.",
+        "suggestion": "\"Karayel stands at the very top of the European steel portal tower of the suspension bridge, European shore on the left, Asian shore on the right far below, cloak billowing, holding the wind-rose disc...\""
+      },
+      {
+        "sceneId": "s10",
+        "severity": "minor",
+        "rule": "Whip-pan yalnızca 7.0 s ve 21.0 s'de",
+        "problem": "Formatın 21.0 s'de istediği whip-pan geçişi planda yok. s04'teki 'whip-pan out at 7.0s' ifadesi de yanıltıcı: 7.0 s, s04'ün başlangıcı.",
+        "suggestion": "s10 musicCue: 'whip-pan in at 21.0s → boom → 0.4s silence'. s04 musicCue: 'whip-pan in at 7.0s, riser → VERSUS stinger'."
+      },
+      {
+        "sceneId": "s12",
+        "severity": "minor",
+        "rule": "Ardışık sahneler aynı hareket tipini tekrarlamamalı",
+        "problem": "s11 ken-burns-out, s12 ken-burns-in. Değerler farklı ama ikisi de ken-burns ailesinden; peş peşe iki yavaş ken-burns final temposunu düşürüyor.",
+        "suggestion": "s12 motionIfStill: 'parallax' (pelerin ve kule katmanları ayrı), ışık titremesi montajda eklensin."
+      },
+      {
+        "sceneId": null,
+        "severity": "minor",
+        "rule": "Karakterler ORİJİNAL olmalı",
+        "problem": "Karayel'deki 'gümüş saç + gümüş alt yüz maskesi' ikilisi bilinen bir maskeli ninja öğretmen silüetini çağrıştırabilir.",
+        "suggestion": "Anchor'ları şöyle değiştirin: \"bronze lower-face half-mask engraved with wind lines\" ve \"long violet-black braid over right shoulder\"."
+      }
+    ],
+    "provider": "claude",
+    "revised": false
+  },
+  "validation": {
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "stats": {
+      "totalSec": 30,
+      "sceneCount": 12,
+      "videoScenes": 3
+    }
+  },
+  "usage": {
+    "calls": 1,
+    "inputTokens": 16803,
+    "outputTokens": 6850,
+    "durationMs": 68596
+  },
+  "provider": "claude",
+  "steps": [
+    {
+      "step": "critic",
+      "provider": "claude",
+      "status": "ok",
+      "durationMs": 68595,
+      "usage": {
+        "inputTokens": 16803,
+        "outputTokens": 6850
+      }
+    }
+  ],
+  "formatId": "bogaz-duellosu",
+  "lang": "tr",
+  "createdAt": "2026-10-31T16:16:31.757Z"
+}

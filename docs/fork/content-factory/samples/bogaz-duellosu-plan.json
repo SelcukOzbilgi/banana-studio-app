@@ -1,0 +1,595 @@
+{
+  "input": {
+    "format": "bogaz-duellosu",
+    "topic": "Boğaz'ın iki rüzgârı ilk kez karşı karşıya: kuzeyin soğuk rüzgârını taşıyan bir dövüşçü Avrupa yakasını, güneybatının sıcak rüzgârını taşıyan bir dövüşçü Asya yakasını savunuyor. Köprünün tepesinden onları izleyen gizemli üçüncü bir figür, seriye kanca atıyor.",
+    "provider": "claude",
+    "critic": true,
+    "lang": "tr",
+    "maxProviderCalls": 1,
+    "model": "claude-opus-5-5 · Claude Code CLI (abonelik)"
+  },
+  "plan": {
+    "schemaVersion": 1,
+    "formatId": "bogaz-duellosu",
+    "language": "tr",
+    "series": {
+      "title": "Boğaz Düellosu: Rüzgârların Savaşı"
+    },
+    "episode": {
+      "number": 1,
+      "title": "Poyraz ile Lodos: İlk Çarpışma",
+      "logline": "Kuzeyin soğuk Poyraz'ı Avrupa'yı, güneybatının sıcak Lodos'u Asya'yı savunuyor; köprünün tepesindeki gizemli üçüncü rüzgâr ise her şeyi izliyor."
+    },
+    "hookText": "KÖPRÜDE KAPIŞMA: AVRUPA mı ASYA mı?",
+    "durationSec": 30,
+    "aspectRatio": "9:16",
+    "setting": {
+      "place": "İstanbul Boğazı, 15 Temmuz Şehitler Köprüsü arena olarak",
+      "timeOfDay": "Gün batımının son dakikası, köprünün LED ışıkları yeni yanmış",
+      "sides": [
+        {
+          "characterId": "char_poyraz",
+          "label": "Avrupa yakası",
+          "zone": "european_shore",
+          "landmarks": [
+            "Ortaköy Camii",
+            "Rumeli Hisarı",
+            "bridge European tower"
+          ]
+        },
+        {
+          "characterId": "char_lodos",
+          "label": "Asya yakası",
+          "zone": "asian_shore",
+          "landmarks": [
+            "Kız Kulesi",
+            "Üsküdar shoreline",
+            "bridge Asian tower"
+          ]
+        }
+      ]
+    },
+    "characters": [
+      {
+        "id": "char_poyraz",
+        "name": "Poyraz",
+        "role": "fighter_a",
+        "signatureColor": "#2FE6D8",
+        "power": "Ayaz",
+        "lockedLook": "Original young man around 20, lean athletic build, pale skin, sharp narrow grey-blue eyes, calm stern expression. Short swept-back spiky silver-white hair with teal-tinted tips. Wears a white high-collared knee-length coat with angular teal frost-pattern trim along the hem and cuffs, dark navy fitted trousers, grey wrapped boots, black fingerless gloves. A long teal scarf always trails behind him in the wind. Weapon: a straight single-edged sword with a translucent pale-ice blade and a simple white wrapped hilt. Energy: teal-white spiralling north wind with tiny ice crystals and frost mist, teal-white rim light.",
+        "identityAnchors": [
+          "short spiky silver-white hair with teal tips",
+          "white high-collared coat with teal frost trim",
+          "long trailing teal scarf",
+          "translucent ice-blade straight sword",
+          "teal-white frost wind aura"
+        ]
+      },
+      {
+        "id": "char_lodos",
+        "name": "Lodos",
+        "role": "fighter_b",
+        "signatureColor": "#FF6A1F",
+        "power": "Kor",
+        "lockedLook": "Original young woman around 20, agile athletic build, warm tan skin, bright amber eyes, confident grin. Long wavy dark-auburn hair in a high ponytail whose ends glow ember-orange. Wears a cropped red-orange jacket with gold geometric wave embroidery on the shoulders, black sleeveless top beneath, black wrap trousers tied with an orange sash, sand-coloured boots, white bandages around both forearms, single small gold hoop earring on the left ear. Weapon: twin short curved blades with glowing orange edges. Energy: orange-red warm southwest wind carrying embers and heat shimmer, orange-red rim light.",
+        "identityAnchors": [
+          "high auburn ponytail with ember-glowing ends",
+          "cropped red-orange jacket with gold wave embroidery",
+          "orange sash and bandaged forearms",
+          "twin curved blades with glowing orange edges",
+          "orange-red ember wind aura"
+        ]
+      },
+      {
+        "id": "char_karayel",
+        "name": "Karayel",
+        "role": "mystery",
+        "signatureColor": "#8A5CFF",
+        "power": "Gölge",
+        "lockedLook": "Original mysterious tall slender figure, gender ambiguous. Long charcoal-black hooded cloak with violet inner lining that ripples in the wind, hood up, face hidden in shadow except two softly glowing violet eyes and a plain silver half-mask covering the lower face. A single long silver braid escapes the hood over the right shoulder. Holds a round bronze wind-rose disc with eight points in the left hand. Energy: thin violet wind ribbons coiling around the cloak, violet rim light.",
+        "identityAnchors": [
+          "charcoal hooded cloak with violet lining",
+          "face in shadow with glowing violet eyes",
+          "silver lower-face half-mask",
+          "long silver braid over right shoulder",
+          "bronze eight-point wind-rose disc"
+        ]
+      }
+    ],
+    "scenes": [
+      {
+        "id": "s01",
+        "beatIndex": 0,
+        "beat": "Kanca: köprünün ortasında çarpışma",
+        "durationSec": 2,
+        "kind": "video",
+        "shot": {
+          "size": "extreme wide → medium",
+          "angle": "low angle from water level looking up at the bridge deck",
+          "camera": "fast push-in toward mid-span"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "bridge",
+          "landmarksInFrame": [
+            "15 Temmuz Şehitler Köprüsü",
+            "Bosphorus water",
+            "Ortaköy Camii"
+          ]
+        },
+        "imagePrompt": "Low angle from just above the dark water looking up at the middle of the suspension bridge deck; Poyraz leaps in from the left (European side) with his ice sword forward, Lodos leaps in from the right (Asian side) with twin blades crossed, the two weapons meeting exactly at mid-span; a burst of teal-white frost wind and orange-red ember wind colliding into a bright shockwave sphere; zigzag hangers and LED lights glowing; Ortaköy Mosque dome small at the left foot of the bridge; golden reflections on the water in the foreground.",
+        "videoPrompt": "Start from this frame: camera pushes in fast from water level toward the clash point at mid-span. First 0.5 s slow wind-up as both fighters close the last gap, then the blades connect and the teal and orange energies explode outward in a ring, bridge hangers vibrate, water surface ripples below. Keep both characters' outfits, colours and sides (Poyraz left, Lodos right) stable; bridge geometry stays fixed; no camera rotation.",
+        "motionIfStill": null,
+        "speedRamp": "50% at 0.0–0.5s → 125% at contact 0.6s",
+        "onScreenText": "KÖPRÜDE KAPIŞMA: AVRUPA mı ASYA mı?",
+        "narration": "İki rüzgâr çarpışıyor!",
+        "sfx": [
+          "bass_hit_808",
+          "white_flash_whoosh"
+        ],
+        "musicCue": "0.3s silence → bass hit + white flash on clash"
+      },
+      {
+        "id": "s02",
+        "beatIndex": 1,
+        "beat": "Poyraz tanıtımı (Avrupa)",
+        "durationSec": 2.5,
+        "kind": "still",
+        "shot": {
+          "size": "medium full, hero pose",
+          "angle": "3/4 low angle",
+          "camera": "slow push-in"
+        },
+        "characterIds": [
+          "char_poyraz"
+        ],
+        "location": {
+          "zone": "european_shore",
+          "landmarksInFrame": [
+            "bridge European tower",
+            "Ortaköy Camii",
+            "Rumeli Hisarı"
+          ]
+        },
+        "imagePrompt": "Poyraz in a hero pose on the stone quay of the European shore, sword lowered at his side, scarf whipping to the right, cold teal-white wind and fine ice crystals swirling around him; behind him on the left the white dome and two slender minarets of Ortaköy Mosque, Rumeli Hisarı towers on the hillside beyond, the European steel tower of the bridge rising above; teal-white rim light against the magenta-orange sky.",
+        "videoPrompt": null,
+        "motionIfStill": "ken-burns-in",
+        "speedRamp": null,
+        "onScreenText": "POYRAZ · AVRUPA",
+        "narration": "Kuzeyin soğuğu: Poyraz!",
+        "sfx": [
+          "announcer_short_shout",
+          "wind_whoosh_doppler"
+        ],
+        "musicCue": null
+      },
+      {
+        "id": "s03",
+        "beatIndex": 2,
+        "beat": "Lodos tanıtımı (Asya)",
+        "durationSec": 2.5,
+        "kind": "still",
+        "shot": {
+          "size": "medium full, hero pose",
+          "angle": "3/4 low angle, mirrored",
+          "camera": "layered parallax"
+        },
+        "characterIds": [
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "asian_shore",
+          "landmarksInFrame": [
+            "Kız Kulesi",
+            "Üsküdar shoreline",
+            "bridge Asian tower"
+          ]
+        },
+        "imagePrompt": "Lodos in a mirrored hero pose on the rocks of the Asian shore, twin blades drawn and crossed low, ponytail blowing to the left, warm orange-red wind full of embers and heat shimmer around her; behind her on the right the Üsküdar shoreline and the small white Maiden's Tower on its rock islet in the water, the Asian steel tower of the bridge rising above; orange-red rim light against the glowing sunset sky.",
+        "videoPrompt": null,
+        "motionIfStill": "parallax",
+        "speedRamp": null,
+        "onScreenText": "LODOS · ASYA",
+        "narration": "Güneybatının sıcağı: Lodos!",
+        "sfx": [
+          "announcer_short_shout",
+          "fire_crackle_burst"
+        ],
+        "musicCue": null
+      },
+      {
+        "id": "s04",
+        "beatIndex": 3,
+        "beat": "Versus kartı: taraf seç",
+        "durationSec": 2,
+        "kind": "still",
+        "shot": {
+          "size": "diagonal split-screen",
+          "angle": "eye level, mirrored halves",
+          "camera": "static"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "split",
+          "landmarksInFrame": [
+            "Bosphorus water",
+            "15 Temmuz Şehitler Köprüsü",
+            "Ortaköy Camii",
+            "Kız Kulesi"
+          ]
+        },
+        "imagePrompt": "Diagonal split composition divided by a glowing band of Bosphorus water running from top right to bottom left; upper-left half: Poyraz close bust, fierce glare, teal-white frost wind, Ortaköy Mosque and the European bridge tower behind; lower-right half: Lodos close bust, grinning, orange-red embers, Maiden's Tower and the Asian bridge tower behind; both facing each other across the water.",
+        "videoPrompt": null,
+        "motionIfStill": "zoom-punch",
+        "speedRamp": null,
+        "onScreenText": "AYAZ vs KOR",
+        "narration": "Sen hangi taraftasın?",
+        "sfx": [
+          "riser_1s",
+          "announcer_short_shout"
+        ],
+        "musicCue": "riser → VERSUS stinger, whip-pan out at 7.0s"
+      },
+      {
+        "id": "s05",
+        "beatIndex": 4,
+        "beat": "İlk çarpışma: ana kablolar",
+        "durationSec": 2.5,
+        "kind": "video",
+        "shot": {
+          "size": "wide → close",
+          "angle": "side angle level with the main cable",
+          "camera": "tracking alongside the main cable"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "bridge",
+          "landmarksInFrame": [
+            "15 Temmuz Şehitler Köprüsü",
+            "bridge European tower",
+            "bridge Asian tower"
+          ]
+        },
+        "imagePrompt": "Wide side view along the sweeping main cable of the suspension bridge; Poyraz sprints down the cable from the European tower on the left trailing teal frost, Lodos sprints down from the Asian tower on the right trailing orange embers, both about to meet at the lowest point of the cable at mid-span; zigzag hangers below them lit with LED colours, Bosphorus water far below with a small vapur.",
+        "videoPrompt": "From this frame the camera tracks sideways along the main cable as both fighters sprint toward each other; wind-up slows briefly, then they collide at mid-span, sword against twin blades, sparks and a teal-orange shockwave rippling along the cable which visibly vibrates. Camera ends in a close two-shot of the locked blades. Keep characters on their sides, colours fixed, bridge structure stable; no rotation.",
+        "motionIfStill": null,
+        "speedRamp": "50% at 0.0–0.8s → 125% at 1.0s contact",
+        "onScreenText": null,
+        "narration": "Kablolar titriyor!",
+        "sfx": [
+          "metal_cable_twang",
+          "sword_clang_shing",
+          "bass_hit_808"
+        ],
+        "musicCue": "drop #1 on contact (9.0s)"
+      },
+      {
+        "id": "s06",
+        "beatIndex": 5,
+        "beat": "Darbe karesi #1",
+        "durationSec": 1.5,
+        "kind": "still",
+        "shot": {
+          "size": "close-up silhouette",
+          "angle": "dutch angle",
+          "camera": "static"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "bridge",
+          "landmarksInFrame": [
+            "15 Temmuz Şehitler Köprüsü"
+          ]
+        },
+        "imagePrompt": "Two-colour impact frame in black and cream: close-up silhouettes of Poyraz (left) and Lodos (right) with blades locked, the main cable and zigzag hangers slashing diagonally behind them, radial speed lines bursting from the contact point, tilted dutch composition.",
+        "videoPrompt": null,
+        "motionIfStill": "impact-flash",
+        "speedRamp": null,
+        "onScreenText": null,
+        "narration": null,
+        "sfx": [
+          "sword_clang_shing",
+          "bass_hit_808"
+        ],
+        "musicCue": null
+      },
+      {
+        "id": "s07",
+        "beatIndex": 6,
+        "beat": "Lodos geri savruluyor",
+        "durationSec": 2.5,
+        "kind": "still",
+        "shot": {
+          "size": "high angle wide",
+          "angle": "top-down",
+          "camera": "slow zoom-out after hit"
+        },
+        "characterIds": [
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "above_water",
+          "landmarksInFrame": [
+            "Bosphorus water",
+            "vapur",
+            "seagulls",
+            "15 Temmuz Şehitler Köprüsü"
+          ]
+        },
+        "imagePrompt": "Top-down view over the Bosphorus: Lodos tumbling backward through the air toward the Asian side on the right, trailing broken orange embers and a streak of frost on her jacket, below her the dark navy water with golden reflections, a white-and-black vapur ferry cutting a wake, a flock of seagulls scattering, the bridge deck crossing the top of the frame.",
+        "videoPrompt": null,
+        "motionIfStill": "shake",
+        "speedRamp": null,
+        "onScreenText": null,
+        "narration": "Lodos savruldu!",
+        "sfx": [
+          "seagull_flock_scatter",
+          "vapur_horn_low",
+          "water_splash_big"
+        ],
+        "musicCue": null
+      },
+      {
+        "id": "s08",
+        "beatIndex": 7,
+        "beat": "Sahte final: Poyraz üstünlükte",
+        "durationSec": 2.5,
+        "kind": "still",
+        "shot": {
+          "size": "low angle wide",
+          "angle": "from the water surface",
+          "camera": "slow push-in"
+        },
+        "characterIds": [
+          "char_poyraz"
+        ],
+        "location": {
+          "zone": "european_shore",
+          "landmarksInFrame": [
+            "bridge European tower",
+            "Ortaköy Camii",
+            "Bosphorus water"
+          ]
+        },
+        "imagePrompt": "View from the water surface: Poyraz stands calmly on top of the European bridge tower high above, sword resting on his shoulder, scarf flowing, teal frost particles rising slowly into the darkening sky; Ortaköy Mosque glowing at the left foot of the bridge; still water in the foreground reflecting the LED lights.",
+        "videoPrompt": null,
+        "motionIfStill": "ken-burns-in",
+        "speedRamp": null,
+        "onScreenText": "BİTTİ mi?",
+        "narration": "Poyraz zaferden emin...",
+        "sfx": [
+          "heartbeat_low"
+        ],
+        "musicCue": "music drops out, heartbeat only"
+      },
+      {
+        "id": "s09",
+        "beatIndex": 8,
+        "beat": "Lodos'un dönüşü ve son çarpışma",
+        "durationSec": 3,
+        "kind": "video",
+        "shot": {
+          "size": "wide → extreme close",
+          "angle": "low 3/4 over the water",
+          "camera": "orbit max 90°, then crash zoom"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "above_water",
+          "landmarksInFrame": [
+            "Bosphorus water",
+            "15 Temmuz Şehitler Köprüsü",
+            "Kız Kulesi"
+          ]
+        },
+        "imagePrompt": "Over the middle of the Bosphorus: Lodos bursts up out of the water on the right in a column of steam and orange-red flame-wind, blades raised, while Poyraz dives down from the left wrapped in a teal-white frost spiral, sword pointed at her; the bridge spans the upper frame, Maiden's Tower small on the right horizon.",
+        "videoPrompt": "From this frame Lodos rockets upward from the water and Poyraz dives down; they clash mid-air over the water. Camera orbits around them by no more than 90 degrees, then crash-zooms to an extreme close-up of the blades meeting as teal and orange energies spiral together and steam blasts outward. Keep sides consistent, colours never swap, bridge and Maiden's Tower stable in the background.",
+        "motionIfStill": null,
+        "speedRamp": "50% at 0.0–0.7s → 125% at 1.2s contact",
+        "onScreenText": null,
+        "narration": "Ama Lodos geri dönüyor!",
+        "sfx": [
+          "water_splash_big",
+          "bass_hit_808",
+          "white_flash_whoosh"
+        ],
+        "musicCue": "drop #2 (18.0s), biggest bass"
+      },
+      {
+        "id": "s10",
+        "beatIndex": 9,
+        "beat": "Büyük darbe karesi, Kız Kulesi",
+        "durationSec": 2.5,
+        "kind": "still",
+        "shot": {
+          "size": "wide silhouette",
+          "angle": "eye level over the water",
+          "camera": "static"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "above_water",
+          "landmarksInFrame": [
+            "Kız Kulesi",
+            "Bosphorus water"
+          ]
+        },
+        "imagePrompt": "Negative-colour impact frame: wide silhouette of Poyraz and Lodos colliding mid-air above the water, a huge circular shockwave flattening the sea surface beneath them, Maiden's Tower silhouetted on its rock islet directly behind the impact, radial speed lines filling the frame.",
+        "videoPrompt": null,
+        "motionIfStill": "impact-flash",
+        "speedRamp": null,
+        "onScreenText": null,
+        "narration": null,
+        "sfx": [
+          "bass_hit_808",
+          "white_flash_whoosh"
+        ],
+        "musicCue": "boom → 0.4s silence"
+      },
+      {
+        "id": "s11",
+        "beatIndex": 10,
+        "beat": "Sonrası: iki yakada iki savaşçı",
+        "durationSec": 3,
+        "kind": "still",
+        "shot": {
+          "size": "symmetrical wide",
+          "angle": "eye level, centred on the strait",
+          "camera": "slow pull-back"
+        },
+        "characterIds": [
+          "char_poyraz",
+          "char_lodos"
+        ],
+        "location": {
+          "zone": "split",
+          "landmarksInFrame": [
+            "15 Temmuz Şehitler Köprüsü",
+            "Ortaköy Camii",
+            "Üsküdar shoreline",
+            "vapur"
+          ]
+        },
+        "imagePrompt": "Symmetrical wide shot down the Bosphorus with the bridge spanning the top: Poyraz kneeling but standing up on the European quay on the left beside Ortaköy Mosque, Lodos standing hunched on the Asian shore on the right near Üsküdar, both breathing hard and facing each other; steam drifting over the water between them, a vapur passing in the middle.",
+        "videoPrompt": null,
+        "motionIfStill": "ken-burns-out",
+        "speedRamp": null,
+        "onScreenText": "KİM KAZANDI?",
+        "narration": "Duman dağılıyor... İkisi de ayakta.",
+        "sfx": [
+          "vapur_horn_low",
+          "steam_hiss"
+        ],
+        "musicCue": "low drone under ferry horn"
+      },
+      {
+        "id": "s12",
+        "beatIndex": 11,
+        "beat": "Gizemli figür + yorum çağrısı",
+        "durationSec": 3.5,
+        "kind": "still",
+        "shot": {
+          "size": "medium",
+          "angle": "low angle toward the tower top",
+          "camera": "slow push-in"
+        },
+        "characterIds": [
+          "char_karayel"
+        ],
+        "location": {
+          "zone": "bridge",
+          "landmarksInFrame": [
+            "bridge European tower",
+            "15 Temmuz Şehitler Köprüsü",
+            "Bosphorus water"
+          ]
+        },
+        "imagePrompt": "Karayel stands at the very top of a steel bridge tower against the last violet light of dusk, cloak billowing, holding the wind-rose disc, looking down at the strait; the main cable sweeps away behind, the LED lights flicker below, Bosphorus water glimmering far beneath.",
+        "videoPrompt": null,
+        "motionIfStill": "ken-burns-in",
+        "speedRamp": null,
+        "onScreenText": "YORUMA YAZ: AVRUPA mı ASYA mı?",
+        "narration": "Köprünün tepesinde biri izliyor... Üçüncü rüzgâr geliyor!",
+        "sfx": [
+          "heartbeat_low",
+          "wind_whoosh_doppler"
+        ],
+        "musicCue": "announcer teaser, music tail fades"
+      }
+    ],
+    "audio": {
+      "bpm": 140,
+      "musicStyle": "Royalty-free 140 BPM hybrid trap with taiko percussion, deep 808s, airy synth pads; two drops; no popular song.",
+      "drops": [
+        9,
+        18
+      ],
+      "voiceStyle": "Energetic Turkish male announcer, punchy and slightly gravelly, short shouted lines on character names, lower and mysterious in the final line.",
+      "mixNotes": "0.3 s silence at the head before the first bass hit; duck music −6 dB under narration; music out 15.5–18 s with heartbeat only; 0.4 s full silence after the s10 boom; target −14 LUFS, limiter at −1 dBTP."
+    },
+    "nextEpisodeSuggestions": [
+      {
+        "title": "Karayel'in Hamlesi",
+        "description": "Gizemli üçüncü rüzgâr köprüden iner; Poyraz ile Lodos ilk kez aynı tarafta savaşmak zorunda kalır."
+      },
+      {
+        "title": "Rövanş: Kız Kulesi Önünde",
+        "description": "Poyraz ve Lodos, Kız Kulesi'nin önündeki dalgaların üstünde yeniden karşılaşır; bu kez kazanan belli olacak."
+      },
+      {
+        "title": "Vapur Üstünde Düello",
+        "description": "Karşıya geçen bir vapurun güvertesinde dar alanda kapışma; yolcular ve martılar arasında hız ve denge savaşı."
+      }
+    ],
+    "costEstimate": {
+      "stillImages": 12,
+      "characterSheets": 3,
+      "videoClips": 3,
+      "videoSecondsPlanned": 7.5,
+      "videoSecondsBilled": 15,
+      "currency": "USD",
+      "estimatedUsd": null,
+      "note": "Yer tutucu: Wiro fiyatları bağlanınca hesaplanacak. / Placeholder until Wiro prices are wired."
+    }
+  },
+  "critique": null,
+  "validation": {
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "stats": {
+      "totalSec": 30,
+      "sceneCount": 12,
+      "videoScenes": 3
+    }
+  },
+  "usage": {
+    "calls": 1,
+    "inputTokens": 23844,
+    "outputTokens": 10637,
+    "durationMs": 156608
+  },
+  "provider": "claude",
+  "criticProvider": "claude",
+  "steps": [
+    {
+      "step": "plan",
+      "provider": "claude",
+      "status": "ok",
+      "durationMs": 156606,
+      "usage": {
+        "inputTokens": 23844,
+        "outputTokens": 10637
+      }
+    },
+    {
+      "step": "critic",
+      "provider": "claude",
+      "status": "skipped",
+      "reason": "call_budget"
+    }
+  ],
+  "fixes": [],
+  "warnings": [],
+  "formatId": "bogaz-duellosu",
+  "lang": "tr",
+  "createdAt": "2026-10-31T16:11:03.209Z"
+}
