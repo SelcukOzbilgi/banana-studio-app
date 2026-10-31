@@ -75,6 +75,8 @@ function update(workspace, args) {
     // Another window (or the other app build) saved first: refuse instead of overwriting.
     if (current.revision !== args.p_revision) throw failure('CF_CONFLICT', 'The draft changed elsewhere.');
     const next = { ...applyDraftPatch(current, result.patch), updatedAt: Math.max(Date.now(), current.updatedAt + 1), revision: current.revision + 1 };
+    // A series always has a name; clearing the field keeps the current one.
+    if (!next.seriesTitle) next.seriesTitle = current.seriesTitle;
     if (!next.topic.trim()) throw failure('CF_INVALID', 'A draft needs a topic.');
     workspace.put(PROJECTS, id, next);
     return next;

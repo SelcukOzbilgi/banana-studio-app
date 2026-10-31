@@ -71,6 +71,12 @@ test('a new episode can join an existing series', () => {
   assert.equal(code('create_content_factory_project', { p_draft: { topic: TOPIC }, p_series_id: 'missing-series' }), 'CF_NOT_FOUND');
 });
 
+test('clearing the series name keeps the current one', () => {
+  const created = ok('create_content_factory_project', { p_draft: { topic: TOPIC, seriesTitle: '' } });
+  assert.equal(created.seriesTitle, 'Boğaz Düellosu');
+  assert.equal(ok('update_content_factory_project', { p_id: created.id, p_revision: 1, p_patch: { seriesTitle: '' } }).seriesTitle, 'Boğaz Düellosu');
+});
+
 test('free mode drops the format card', () => {
   const created = ok('create_content_factory_project', { p_draft: { topic: TOPIC, styleMode: 'free', formatId: null } });
   assert.equal(created.formatId, null);
@@ -113,6 +119,7 @@ test('panel settings default to Turkish and persist the language', () => {
 test('the list is newest first', () => {
   const a = ok('create_content_factory_project', { p_draft: { topic: 'A' } });
   const b = ok('create_content_factory_project', { p_draft: { topic: 'B' } });
+  while (Date.now() <= b.updatedAt) { /* let the clock move past b's save */ }
   ok('update_content_factory_project', { p_id: a.id, p_revision: 1, p_patch: { topic: 'A2' } });
   assert.deepEqual(ok('list_content_factory_projects').map(row => row.id), [a.id, b.id]);
 });

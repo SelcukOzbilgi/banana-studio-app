@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MESSAGES, t, formatSeconds, formatUsd, formatSavedAt, isFactoryLanguage } from '../src/lib/contentFactory/i18n.ts';
+import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, videoBeatCount } from '../src/lib/contentFactory/formats.ts';
+import {
+  applyDraftPatch, defaultDraftFields, diffDraft, draftIssues, episodeLabel, rebaseDraft, sameDraft, sanitizeDraftPatch, summarizeProject,
+} from '../src/lib/contentFactory/project.ts';
+import { stepViews, launcherView, nextStep, IMPLEMENTED_STEPS } from '../src/lib/contentFactory/steps.ts';
+import { factoryKeyAction } from '../src/lib/contentFactory/shortcutScope.ts';
+import { placeholderOverlay, previewScenes, sceneIndexAt } from '../src/lib/contentFactory/preview.ts';
+
+// Fork: pure Content Factory helpers shared by the panel and the local store.
+
+test('Turkish and English have the same keys and the same placeholders', () => {
+  const tr = Object.keys(MESSAGES.tr).sort(), en = Object.keys(MESSAGES.en).sort();
+  assert.deepEqual(en, tr);
+  const vars = text => [...text.matchAll(/\{([a-zA-Z0-9_.]+)\}/g)].map(m => m[1]).sort();
+  for (const key of tr) {
+    assert.deepEqual(vars(MESSAGES.en[key]), vars(MESSAGES.tr[key]), key);
+    assert.ok(MESSAGES.tr[key].trim() && MESSAGES.en[key].trim(), `${key} is empty`);
+  }
+});
+
+test('t fills placeholders and leaves unknown ones visible', () => {
+  assert.equal(t('tr', 'launcher.drafts', { count: 2 }), '2 taslak');
+  assert.equal(t('en', 'launcher.drafts', { count: 2 }), '2 drafts');
+  assert.equal(t('en', 'setup.chars', { count: 3 }), '3 / {max}');
+  assert.equal(t('tr', 'step.setup'), 'Kurulum');
+  assert.equal(isFactoryLanguage('tr'), true);
+  assert.equal(isFactoryLanguage('de'), false);
+});
+
+test('numbers use each language\'s decimal mark', () => {
+  assert.equal(formatSeconds('tr', 2.5), '2,5 sn');
+  assert.equal(formatSeconds('en', 2.5), '2.5 s');
+  assert.equal(formatUsd('tr', 4.7), '$4,70');
+  assert.equal(formatUsd('en', 4.7), '$4.70');
+  const now = new Date(2026, 9, 31, 18, 0).getTime();
+  assert.match(formatSavedAt('tr', new Date(2026, 9, 31, 14, 5).getTime(), now), /^14[:.]05$/);
+  assert.match(formatSavedAt('en', new Date(2026, 9, 2, 9, 0).getTime(), now), /2 Oct/);
+});
+
+test('the Boğaz Düellosu card matches the format notes', () => {
+  assert.equal(findFormat('bogaz-duellosu'), BOGAZ_DUELLOSU);
+  assert.equal(BOGAZ_DUELLOSU.beats.length, 12);
+  assert.equal(BOGAZ_DUELLOSU.beats.at(-1).end, BOGAZ_DUELLOSU.totalSeconds);
+  for (let i = 1; i < BOGAZ_DUELLOSU.beats.length; i++) assert.equal(BOGAZ_DUELLOSU.beats[i].start, BOGAZ_DUELLOSU.beats[i - 1].end, `beat ${i} is contiguous`);
+  assert.equal(videoBeatCount(BOGAZ_DUELLOSU), 3);
+  assert.equal(estimateSceneCount(30, BOGAZ_DUELLOSU), 12);
+  assert.equal(estimateSceneCount(60, BOGAZ_DUELLOSU), 24);
+  assert.equal(estimateSceneCount(15, null), 6);
+  assert.equal(estimateSceneCount(0, BOGAZ_DUELLOSU), 0);
+});
+
+test('draft defaults: Claude-written plan with the critic on, paid once from a cart', () => {
+  const draft = defaultDraftFields();
+  assert.equal(draft.formatId, 'bogaz-duellosu');
+  assert.equal(draft.styleMode, 'preset');
+  assert.equal(draft.durationSec, 30);
+  assert.deepEqual(draft.planner, { strategy: 'single', critic: true });
+  assert.equal(draft.paymentMode, 'cart');
+  assert.deepEqual(draftIssues(draft), ['topic-empty']);
+  assert.deepEqual(draftIssues({ ...draft, topic: 'Çay vs Kahve' }), []);
+});
+
+test('patch validation refuses unknown fields and wrong values', () => {
+  assert.deepEqual(sanitizeDraftPatch({ topic: 'x', durationSec: 45 }), { ok: true, patch: { topic: 'x', durationSec: 45 } });
+  for (const bad of [null, [], { nope: 1 }, { durationSec: '30' }, { budgetCapUsd: 15 }, { planner: { strategy: 'x', critic: true } }, { planner: { strategy: 'single', critic: true, extra: 1 } }, { title: 5 }])
+    assert.equal(sanitizeDraftPatch(bad).ok, false, JSON.stringify(bad));
+});
+
+test('style mode and format stay consistent', () => {
+  const free = applyDraftPatch(defaultDraftFields(), { styleMode: 'free' });
+  assert.equal(free.formatId, null);
+  assert.equal(applyDraftPatch(free, { styleMode: 'preset' }).formatId, 'bogaz-duellosu');
+  const planner = applyDraftPatch(defaultDraftFields(), { planner: { strategy: 'merge', critic: false } });
+  assert.deepEqual(planner.planner, { strategy: 'merge', critic: false });
+});
+
+test('diff sends only changed fields; rebase keeps edits made during a save', () => {
+  const saved = { ...defaultDraftFields(), topic: 'A' };
+  assert.deepEqual(diffDraft(saved, { ...saved }), {});
+  assert.deepEqual(diffDraft(saved, { ...saved, topic: 'B', planner: { strategy: 'single', critic: false } }), { topic: 'B', planner: { strategy: 'single', critic: false } });
+  assert.equal(sameDraft(saved, { ...saved, planner: { ...saved.planner } }), true);
+  // The server filled the series name; the user typed more topic text meanwhile.
+  const sent = { ...saved, seriesTitle: '' };
+  const stored = { ...sent, seriesTitle: 'Boğaz Düellosu' };
+  const current = { ...sent, topic: 'A and more' };
+  const rebased = rebaseDraft(sent, stored, current);
+  assert.equal(rebased.seriesTitle, 'Boğaz Düellosu');
+  assert.equal(rebased.topic, 'A and more');
+  assert.deepEqual(diffDraft(stored, rebased), { topic: 'A and more' }, 'the next autosave does not clear the series name');
+});
+
+test('episode labels and summaries', () => {
+  const project = { ...defaultDraftFields(), id: 'p1', schemaVersion: 1, seriesId: 's1', seriesTitle: 'Boğaz Düellosu', episodeNumber: 2, step: 'setup', status: 'draft', createdAt: 1, updatedAt: 2, revision: 1, topic: 'x'.repeat(200) };
+  assert.equal(episodeLabel(project), 'Boğaz Düellosu #2');
+  assert.equal(episodeLabel({ ...project, title: 'Final' }), 'Final');
+  const summary = summarizeProject(project);
+  assert.equal(summary.topicPreview.length, 140);
+  assert.ok(summary.topicPreview.endsWith('…'));
+});
+
+test('step rail: setup is current; later steps are not built yet', () => {
+  const views = stepViews(null, 'plan');
+  assert.deepEqual(views.map(v => v.progress), ['current', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
+  assert.equal(views.find(v => v.selected).id, 'plan');
+  assert.deepEqual([...IMPLEMENTED_STEPS], ['setup']);
+  assert.deepEqual(stepViews('video', 'setup').map(v => v.progress), ['done', 'done', 'done', 'current', 'todo', 'todo', 'todo']);
+  assert.equal(nextStep('setup', -1), 'setup');
+  assert.equal(nextStep('montage', 1), 'done');
+  assert.equal(nextStep('done', 1), 'done');
+});
+
+test('launcher counts drafts and picks the latest', () => {
+  assert.deepEqual(launcherView(null), { tone: 'idle', draftCount: 0, latest: null });
+  const a = { id: 'a', status: 'draft', updatedAt: 1 }, b = { id: 'b', status: 'draft', updatedAt: 5 };
+  const view = launcherView([a, b]);
+  assert.equal(view.draftCount, 2);
+  assert.equal(view.latest.id, 'b');
+});
+
+test('keyboard scope: Escape closes, ⌘S saves, everything else is contained; foreign menus keep their keys', () => {
+  assert.equal(factoryKeyAction({ key: 'Escape' }, 'panel'), 'close');
+  assert.equal(factoryKeyAction({ key: 'Escape' }, 'panel-text'), 'close');
+  assert.equal(factoryKeyAction({ key: 'Escape', repeat: true }, 'panel'), 'contain');
+  assert.equal(factoryKeyAction({ key: 'Escape', isComposing: true }, 'panel-text'), 'contain', 'IME composition owns Escape');
+  assert.equal(factoryKeyAction({ key: 's', metaKey: true }, 'panel-text'), 'save');
+  assert.equal(factoryKeyAction({ key: 'S', ctrlKey: true }, 'background'), 'save');
+  // These would reach the gallery/composer underneath (undo deletion, Enhance, search, viewer arrows).
+  for (const key of [{ key: 'z', metaKey: true }, { key: 'E', metaKey: true, shiftKey: true }, { key: 'k', metaKey: true }, { key: 'ArrowLeft' }, { key: '/' }, { key: 'c' }])
+    assert.equal(factoryKeyAction(key, 'background'), 'contain', JSON.stringify(key));
+  assert.equal(factoryKeyAction({ key: 'Escape' }, 'foreign'), 'pass');
+  assert.equal(factoryKeyAction({ key: 'z', metaKey: true }, 'foreign'), 'pass');
+});
+
+test('preview scenes follow the format, stretch to the length, and hide raw placeholders', () => {
+  const scenes = previewScenes(BOGAZ_DUELLOSU, 30);
+  assert.equal(scenes.length, 12);
+  assert.equal(scenes[0].overlay, 'HOOK');
+  assert.equal(scenes[1].overlay, 'A · AVRUPA');
+  assert.equal(scenes[3].overlay, 'A vs B');
+  assert.equal(placeholderOverlay(null), null);
+  const long = previewScenes(BOGAZ_DUELLOSU, 60);
+  assert.equal(long.at(-1).end, 60);
+  assert.equal(long[4].start, 18);
+  const free = previewScenes(null, 15);
+  assert.equal(free.length, 6);
+  assert.equal(free.at(-1).end, 15);
+  assert.deepEqual(previewScenes(BOGAZ_DUELLOSU, 0), []);
+  assert.equal(sceneIndexAt(scenes, 0), 0);
+  assert.equal(sceneIndexAt(scenes, 2), 1);
+  assert.equal(sceneIndexAt(scenes, 29.99), 11);
+  assert.equal(sceneIndexAt(scenes, 30), 11);
+  assert.equal(sceneIndexAt([], 3), -1);
+});

@@ -192,6 +192,18 @@ export function diffDraft(saved: DraftFields, current: DraftFields): DraftPatch 
   return patch;
 }
 
+/** After a save: fields the user did not touch while it ran take the stored
+ * (normalised) value; fields edited meanwhile keep the newer local text. */
+export function rebaseDraft(sent: DraftFields, saved: DraftFields, current: DraftFields): DraftFields {
+  const result = pickDraftFields(current);
+  const changed = diffDraft(sent, current);
+  for (const key of PATCH_KEYS) {
+    const k = key as keyof DraftFields;
+    if (!(k in changed)) (result as unknown as Record<string, unknown>)[k] = k === 'planner' ? { ...saved.planner } : saved[k];
+  }
+  return result;
+}
+
 export const pickDraftFields = (project: DraftFields): DraftFields => ({
   seriesTitle: project.seriesTitle, title: project.title, formatId: project.formatId, styleMode: project.styleMode,
   topic: project.topic, durationSec: project.durationSec, budgetCapUsd: project.budgetCapUsd,
