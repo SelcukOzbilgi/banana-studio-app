@@ -531,7 +531,7 @@ export function createMontageService({
     const finalRender = montage.final?.renderId ?? montage.renders.find(r => r.quality === 'final')?.id;
     if (finalRender && fs.existsSync(renderFile(project.id, finalRender))) fs.copyFileSync(renderFile(project.id, finalRender), path.join(dest, 'video.mp4'));
     // The HyperFrames project (opens in Studio and renders with the CLI), with its own copy of the media.
-    const composed = compose(project, built, gathered, 'timeline');
+    const composed = compose(project, built, gathered, 'export'); // its own folder: a running render reads timeline/
     fs.cpSync(composed.projectDir, path.join(dest, 'hyperframes'), { recursive: true });
     fs.cpSync(gathered.mediaDir, path.join(dest, 'media'), { recursive: true });
     try { await openImpl('/usr/bin/open', ['-R', dest]); } catch { /* the copy is there even if Finder does not open */ }

@@ -9,6 +9,7 @@
 //   <dataDir>/content-factory/montage/<projectId>/preview/    composed in-panel preview
 //   <dataDir>/content-factory/montage/<projectId>/timeline/   composed project the renders use
 //   <dataDir>/content-factory/montage/<projectId>/studio/     copy opened in HyperFrames Studio
+//   <dataDir>/content-factory/montage/<projectId>/export/     composed for "export the project folder"
 //   <dataDir>/content-factory/montage/<projectId>/renders/    MP4s
 
 import fs from 'node:fs';
