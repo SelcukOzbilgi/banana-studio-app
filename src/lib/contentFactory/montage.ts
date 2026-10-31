@@ -111,7 +111,7 @@ export function sanitizeMontageEdits(raw: unknown, sceneIds: readonly string[]):
     }
     for (const key of ['caption', 'subtitle'] as const) {
       const result = textEdit(value[key], `scenes.${id}.${key}`);
-      if (!result.ok) return result;
+      if ("error" in result) return { ok: false, error: result.error };
       if (result.value !== undefined) edit[key] = result.value;
     }
     if (Object.keys(edit).length) scenes[id] = edit;

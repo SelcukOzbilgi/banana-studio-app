@@ -25,6 +25,10 @@ import { phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/
 import { FramesStep } from './FramesStep';
 import { CartDialog } from './CartDialog';
 import { useCart, useProduction } from './useProduction';
+import { MontageStep } from './MontageStep';
+import { DoneStep } from './DoneStep';
+import { MontagePreview } from './MontagePreview';
+import { useMontage } from './useMontage';
 
 const BAR_FALLBACK_PX = 53;
 /** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
@@ -80,7 +84,14 @@ export default function ContentFactoryPanel() {
   const cart = useCart(projectId, language, view => { production.setView(view); void draft.refreshProject(); });
   const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd, production: railNumbers(production.view) };
   const stillProgress = phaseProgress(production.view, 'stills');
-  const railSubtitle = stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : undefined;
+  // Montaj/Bitti (steps 6–7): the montage is read while one of them is open.
+  const montageOpen = viewing === 'montage' || viewing === 'done';
+  const montage = useMontage(projectId, language, montageOpen);
+  const renderCount = montage.view?.renders.length ?? 0;
+  const railSubtitle = stillProgress.total || renderCount ? {
+    ...(stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : {}),
+    ...(renderCount ? { montage: t(language, 'montage.railSub', { n: renderCount }) } : {}),
+  } : undefined;
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -270,12 +281,21 @@ export default function ContentFactoryPanel() {
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : viewing === 'frames'
                     ? <FramesStep language={language} projectId={projectId} plan={editor.plan} production={production} cart={cart} onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} />
-                    : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+                    : viewing === 'montage'
+                      ? <MontageStep language={language} montage={montage} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} onGoDone={() => setViewing('done')} />
+                      : viewing === 'done'
+                        ? <DoneStep language={language} projectId={projectId} montage={montage} suggestions={editor.plan?.nextEpisodeSuggestions ?? []}
+                          onGoMontage={() => setViewing('montage')} onGoPlan={() => setViewing('plan')}
+                          onOpenProject={project => { void draft.open(project.id); void refreshFactoryProjects(); setViewing(project.step === 'montage' ? 'montage' : project.planState ? 'plan' : 'setup'); }} />
+                        : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={stillsKey(production.view)} clock={clock}
-            fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
+          {montageOpen && montage.view
+            ? <MontagePreview language={language} projectId={projectId} revision={montage.view.revision} mediaKey={stillsKey(production.view)} clock={clock}
+              fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
+            : <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={stillsKey(production.view)} clock={clock}
+              fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />}
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} cost={railCost} />
         </aside>
       </div>

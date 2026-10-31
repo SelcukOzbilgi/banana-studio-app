@@ -156,11 +156,24 @@ export function createMontageService({
   /** projectId → render job / critique job (memory only: a restart forgets them, files stay). */
   const renders = new Map();
   const critiques = new Map();
+  /** projectId → URL folder of its renders in the preview registry (registered once, so a polled URL stays stable). */
+  const renderUrls = new Map();
+  const rendersBaseUrl = projectId => {
+    if (!previews) return null;
+    const runId = `renders-${projectId}`.slice(0, 64);
+    if (!renderUrls.has(projectId) || (previews.has && !previews.has(runId))) {
+      const folder = path.join(montageDir(dataDir, projectId), 'renders');
+      fs.mkdirSync(folder, { recursive: true });
+      renderUrls.set(projectId, previews.register(runId, folder).replace(/index\.html$/, ''));
+    }
+    return renderUrls.get(projectId);
+  };
 
   onProjectDeleted(workspace, id => {
     renders.get(id)?.abort.abort();
     critiques.get(id)?.abort.abort();
     previews?.unregister?.(`montage-${id}`.slice(0, 64));
+    previews?.unregister?.(`renders-${id}`.slice(0, 64)); renderUrls.delete(id);
     try { fs.rmSync(montageDir(dataDir, id), { recursive: true, force: true }); } catch { /* best effort */ }
   });
 
@@ -222,7 +235,7 @@ export function createMontageService({
       durationSec: built.timeline.durationSec, warnings: built.warnings, cues: built.cues, audioTracks: built.audioTracks,
       runtime: { ready: rt.ready, missing: rt.missing }, finalBlocker, missingMedia: gathered.missing,
       job: publicJob(job),
-      renders: montage.renders.map(r => ({ ...r, url: null })),
+      renders: montage.renders.map(r => ({ ...r, url: fs.existsSync(renderFile(project.id, r.id)) && rendersBaseUrl(project.id) ? `${rendersBaseUrl(project.id)}${r.id}.mp4` : null })),
       studio: {
         appInstalled: studio.appInstalled, downloadUrl: studio.downloadUrl, openedAt: montage.studio?.openedAt ?? null,
         projectReady: fs.existsSync(studioIndex),
