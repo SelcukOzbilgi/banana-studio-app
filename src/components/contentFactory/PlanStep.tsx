@@ -34,7 +34,9 @@ export function PlanProgress({ language, run, now, cancelling, onCancel, onRetry
         <h3 className="text-[14px] font-bold text-white">{title}</h3>
         <span className="text-[11px] tabular-nums text-gray-500">{t(language, 'progress.elapsed', { s: elapsedSeconds(run, now) })}</span>
       </div>
-      <span className="text-[11px] text-gray-500">{t(language, 'progress.via', { provider: providerLabel(language, run.provider) })}</span>
+      <span className={`text-[11px] ${run.provider === 'gemini' ? 'text-amber-300' : 'text-gray-500'}`}>{run.provider === 'gemini'
+        ? t(language, 'progress.viaPaid', { provider: providerLabel(language, run.provider), count: run.steps.length })
+        : t(language, 'progress.via', { provider: providerLabel(language, run.provider) })}</span>
     </div>
     <ol className="mt-3 flex flex-wrap items-center gap-2">
       {stages.map((stage, index) => <li key={stage.id} className="flex items-center gap-2">
@@ -88,6 +90,8 @@ export interface PlanStepProps {
   onCritic: (critic: boolean) => void;
   budgetCapUsd: number | null;
   prices: UnitPrices;
+  /** Provider the next plan run uses (the Content Factory badge). */
+  provider: 'claude' | 'gemini';
 }
 
 /** Fork: step 2, the plan (10 §2.3–2.4): progress while it is written, then the review. */
@@ -146,6 +150,7 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
             {state.editedAt && <span>{t(language, 'review.edited')}</span>}
             <span>{providerLabel(language, state.run.provider)}</span>
             {saveText && <span role="status" className={props.saveState === 'error' || props.saveState === 'conflict' ? 'text-amber-300' : props.saveState === 'saved' ? 'text-emerald-300' : ''}>· {t(language, saveText)}</span>}
+            {busy && <span role="status" className="text-violet-200">· {t(language, 'review.lockedRun')}</span>}
             {props.saveState === 'conflict' && <button type="button" onClick={props.onReloadPlan} className="rounded-md border border-amber-300/30 px-1.5 text-amber-200 hover:bg-amber-500/10">{t(language, 'review.reload')}</button>}
           </div>
           <h2 className="mt-1 text-[16px] font-bold tracking-tight text-white">{plan.episode.title}</h2>
@@ -164,7 +169,7 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
       </ul>}
     </section>
 
-    <CostMeter language={language} cost={cost} budgetCapUsd={props.budgetCapUsd} />
+    <CostMeter language={language} cost={cost} budgetCapUsd={props.budgetCapUsd} planPaid={props.provider === 'gemini'} />
 
     <CriticPanel language={language} state={state} findings={planWideFindings(state.critique, sceneIds)} critic={props.critic} busy={busy} onRun={props.onRunCritic} />
 
@@ -177,16 +182,18 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
         {plan.scenes.map((scene, index) => <React.Fragment key={scene.id}><SceneRow language={language} plan={plan} scene={scene} index={index} beat={state.format.beats[scene.beatIndex]}
           open={open === scene.id} onOpen={() => setOpen(current => current === scene.id ? null : scene.id)}
           findings={findingsForScene(state.critique, scene.id)} issues={sceneIssues(validation, index)}
-          onKind={kind => toggle(scene, kind)} onPrompt={(field, value) => onEdit(current => setScenePrompt(current, scene.id, field, value))} /></React.Fragment>)}
+          locked={busy} onKind={kind => toggle(scene, kind)} onPrompt={(field, value) => onEdit(current => setScenePrompt(current, scene.id, field, value))} /></React.Fragment>)}
       </ol>
     </section>
 
-    <CharacterList language={language} characters={plan.characters} onLook={(id, look) => onEdit(current => setCharacterLook(current, id, look))} />
+    <fieldset disabled={busy} className="contents">
+      <CharacterList language={language} characters={plan.characters} onLook={(id, look) => onEdit(current => setCharacterLook(current, id, look))} />
+    </fieldset>
   </div>;
 }
 
-function SceneRow({ language, plan, scene, index, beat, open, onOpen, findings, issues, onKind, onPrompt }: {
-  language: FactoryLanguage; plan: EpisodePlan; scene: PlanScene; index: number; beat: string | undefined; open: boolean; onOpen: () => void;
+function SceneRow({ language, plan, scene, index, beat, open, onOpen, findings, issues, onKind, onPrompt, locked }: {
+  language: FactoryLanguage; plan: EpisodePlan; scene: PlanScene; index: number; beat: string | undefined; open: boolean; onOpen: () => void; locked: boolean;
   findings: CritiqueFinding[]; issues: ReturnType<typeof sceneIssues>; onKind: (kind: SceneKind) => void; onPrompt: (field: 'imagePrompt' | 'videoPrompt', value: string) => void;
 }) {
   const id = useId();
@@ -205,8 +212,10 @@ function SceneRow({ language, plan, scene, index, beat, open, onOpen, findings, 
         {findings.length > 0 && <span className="shrink-0" title={findings.map(f => f.problem).join('\n')}><Badge tone={findings.some(f => f.severity !== 'minor') ? 'warn' : 'info'}><MessageSquareWarning size={10} />{findings.length}</Badge></span>}
         {issues.length > 0 && <span className="shrink-0" title={issues.map(issue => issue[language]).join('\n')}><Badge tone="warn"><AlertTriangle size={10} />{issues.length}</Badge></span>}
       </button>
-      <Segmented<SceneKind> label={`${scene.id} · ${t(language, 'review.kind')}`} size="sm" value={scene.kind} onChange={onKind}
-        options={[{ value: 'video', label: `▶ ${t(language, 'review.kind.video')}` }, { value: 'still', label: `▢ ${t(language, 'review.kind.still')}` }]} />
+      <fieldset disabled={locked} className="contents">
+        <Segmented<SceneKind> label={`${scene.id} · ${t(language, 'review.kind')}`} size="sm" value={scene.kind} onChange={onKind}
+          options={[{ value: 'video', label: `▶ ${t(language, 'review.kind.video')}` }, { value: 'still', label: `▢ ${t(language, 'review.kind.still')}` }]} />
+      </fieldset>
     </div>
     {open && <div id={`${id}-body`} className="cf-drop flex flex-col gap-2.5 border-t border-white/[0.06] px-3 pb-3 pt-2.5">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-gray-500">
@@ -217,11 +226,11 @@ function SceneRow({ language, plan, scene, index, beat, open, onOpen, findings, 
       {scene.narration && <p className="text-[11px] text-gray-400"><span className="text-gray-500">{t(language, 'review.narration')}:</span> “{scene.narration}”</p>}
       <label className="block">
         <span className={`${LABEL_CLASS} flex items-center gap-1`}><ImageIcon size={11} aria-hidden="true" />{t(language, 'review.imagePrompt')}</span>
-        <textarea value={scene.imagePrompt} rows={3} onChange={event => onPrompt('imagePrompt', event.target.value)} className={`${FIELD_CLASS} cf-scroll resize-y text-[12px] leading-relaxed`} />
+        <textarea value={scene.imagePrompt} rows={3} readOnly={locked} onChange={event => onPrompt('imagePrompt', event.target.value)} className={`${FIELD_CLASS} cf-scroll resize-y text-[12px] leading-relaxed`} />
       </label>
       {scene.kind === 'video' && <label className="block">
         <span className={`${LABEL_CLASS} flex items-center gap-1 text-cyan-300/80`}><Film size={11} aria-hidden="true" />{t(language, 'review.videoPrompt')}</span>
-        <textarea value={scene.videoPrompt ?? ''} rows={2} onChange={event => onPrompt('videoPrompt', event.target.value)} className={`${FIELD_CLASS} cf-scroll resize-y border-cyan-400/15 text-[12px] leading-relaxed`} />
+        <textarea value={scene.videoPrompt ?? ''} rows={2} readOnly={locked} onChange={event => onPrompt('videoPrompt', event.target.value)} className={`${FIELD_CLASS} cf-scroll resize-y border-cyan-400/15 text-[12px] leading-relaxed`} />
       </label>}
       {issues.length > 0 && <ul className="flex flex-col gap-0.5 text-[10.5px] text-amber-200">{issues.map(issue => <li key={issue.path + issue.code}>· {issue[language]}</li>)}</ul>}
       {findings.length > 0 && <ul className="flex flex-col gap-1.5">{findings.map((finding, i) => <React.Fragment key={i}><Finding language={language} finding={finding} /></React.Fragment>)}</ul>}

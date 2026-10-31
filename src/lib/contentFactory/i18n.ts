@@ -10,6 +10,9 @@ const TR = {
   'launcher.label': 'Content Factory',
   'launcher.drafts': '{count} taslak',
   'launcher.open': 'Content Factory\'yi aç',
+  'launcher.planning': 'Plan yazılıyor',
+  'launcher.planDone': 'Plan hazır',
+  'launcher.planFailed': 'Plan yazılamadı',
 
   'panel.back': 'Galeri',
   'panel.close': 'Content Factory\'yi kapat',
@@ -54,6 +57,8 @@ const TR = {
   'cost.approved': 'Onaylanan',
   'cost.remaining': 'Kalan tahmin',
   'cost.none': 'Plan yazılınca hesaplanır',
+  'cost.fromPlan': 'Plandan tahmin · görsel ve klip',
+  'cost.geminiExtra': 'Gemini plan çağrıları dahil değil (token başına, API anahtarına)',
 
   'setup.whatTitle': 'Stil = kanıtlanmış bir viral formatın tarifi.',
   'setup.whatBody': 'Tempo, sahne süreleri, hook kalıbı, kamera dili, yazı yerleşimi ve müzik sabit kalır; konu ve karakterler değişir.',
@@ -119,7 +124,10 @@ const TR = {
   'setup.payment.stepwise': 'Adım adım onay',
   'setup.paymentHint.cart': 'Ücretli işler sepette birikir, tek onayla gönderilir.',
   'setup.paymentHint.stepwise': 'Her ücretli adım ayrı onay ister.',
-  'setup.footer': 'Ücretsiz adım · bu sürümde AI çağrısı ya da ücretli iş yok',
+  'setup.footer': 'Enhance ve plan Claude aboneliğiyle · ücretsiz; bu adımda görsel ya da klip üretimi yok',
+  'setup.footerPaid': 'Enhance ve plan Gemini API ile · her çağrı ücretli (token başına); bu adımda görsel ya da klip üretimi yok',
+  'setup.plannerFree': 'Claude · ücretsiz',
+  'setup.plannerPaid': 'Gemini · ücretli',
   'setup.createPlan': 'Planı oluştur',
   'setup.createPlanSoon': 'Plan üretimi bir sonraki sürümde gelir.',
 
@@ -206,6 +214,7 @@ const TR = {
   'progress.state.skipped': 'gerekmedi',
   'progress.elapsed': '{s} sn',
   'progress.via': '{provider} ile · ücretsiz',
+  'progress.viaPaid': '{provider} ile · ücretli API · bu planda {count} çağrı',
   'progress.hint': 'Genelde 2–5 çağrı, 1–3 dk sürer. Paneli kapatabilirsin; plan arka planda yazılır.',
   'progress.cancel': 'İptal et',
   'progress.cancelling': 'İptal ediliyor…',
@@ -215,7 +224,7 @@ const TR = {
   'progress.dismiss': 'Kapat',
 
   'review.empty.title': 'Henüz plan yok',
-  'review.empty.body': 'Model konu ve formatla sahne sahne bir taslak yazar, eleştirmen bakar, sen video/durağan seçip prompt\'ları düzeltirsin. Plan aşaması ücretsizdir.',
+  'review.empty.body': 'Model konu ve formatla sahne sahne bir taslak yazar, eleştirmen bakar, sen video/durağan seçip prompt\'ları düzeltirsin. Claude aboneliğiyle plan ücretsizdir; Gemini seçiliyse her çağrı API anahtarına ücretlendirilir.',
   'review.version': 'Plan v{n}',
   'review.edited': 'düzenlendi',
   'review.hook': 'Hook',
@@ -261,6 +270,7 @@ const TR = {
   'review.issues': 'Kural notları',
   'review.warnings': 'Uyarılar',
   'review.saving': 'Plan kaydediliyor…',
+  'review.lockedRun': 'plan yazılırken düzenleme kapalı',
   'review.saved': 'Plan kaydedildi',
   'review.saveError': 'Plan kaydedilemedi',
   'review.conflict': 'Plan başka yerde değişti; yerel düzenleme kaydedilmedi.',
@@ -274,7 +284,8 @@ const TR = {
   'costMeter.cap': 'tavan {cap}',
   'costMeter.noCap': 'tavan yok',
   'costMeter.over': 'Tavanı aşıyor',
-  'costMeter.free': 'Plan ücretsiz; yalnız görsel ve klip üretimi ücretli ve onaylı.',
+  'costMeter.free': 'Plan Claude aboneliğiyle ücretsiz; yalnız görsel ve klip üretimi ücretli ve onaylı.',
+  'costMeter.planPaid': 'Plan Gemini API ile yazılır: her plan 1–4 ücretli çağrı (token başına, burada sayılmaz). Görsel ve klip üretimi ayrıca ücretli ve onaylı.',
 } as const;
 
 export type MessageKey = keyof typeof TR;
@@ -283,6 +294,9 @@ const EN: Record<MessageKey, string> = {
   'launcher.label': 'Content Factory',
   'launcher.drafts': '{count} drafts',
   'launcher.open': 'Open Content Factory',
+  'launcher.planning': 'Writing the plan',
+  'launcher.planDone': 'Plan ready',
+  'launcher.planFailed': 'Plan failed',
 
   'panel.back': 'Gallery',
   'panel.close': 'Close Content Factory',
@@ -327,6 +341,8 @@ const EN: Record<MessageKey, string> = {
   'cost.approved': 'Approved',
   'cost.remaining': 'Remaining estimate',
   'cost.none': 'Calculated once the plan is written',
+  'cost.fromPlan': 'Estimate from the plan · images and clips',
+  'cost.geminiExtra': 'Gemini planning calls not included (per token, on your API key)',
 
   'setup.whatTitle': 'Style = the recipe of a proven viral format.',
   'setup.whatBody': 'Tempo, scene lengths, hook pattern, camera language, caption layout and music stay fixed; the topic and characters change.',
@@ -392,7 +408,10 @@ const EN: Record<MessageKey, string> = {
   'setup.payment.stepwise': 'Step-by-step approval',
   'setup.paymentHint.cart': 'Paid jobs collect in a cart and go out with one approval.',
   'setup.paymentHint.stepwise': 'Every paid step asks for its own approval.',
-  'setup.footer': 'Free step · no AI calls or paid jobs in this release',
+  'setup.footer': 'Enhance and the plan use your Claude subscription · free; no image or clip generation in this step',
+  'setup.footerPaid': 'Enhance and the plan use the Gemini API · every call is paid (per token); no image or clip generation in this step',
+  'setup.plannerFree': 'Claude · free',
+  'setup.plannerPaid': 'Gemini · paid',
   'setup.createPlan': 'Create plan',
   'setup.createPlanSoon': 'Plan generation arrives in the next release.',
 
@@ -479,6 +498,7 @@ const EN: Record<MessageKey, string> = {
   'progress.state.skipped': 'not needed',
   'progress.elapsed': '{s} s',
   'progress.via': 'via {provider} · free',
+  'progress.viaPaid': 'via {provider} · paid API · {count} calls in this plan',
   'progress.hint': 'Usually 2–5 calls, 1–3 min. You can close the panel; the plan keeps writing.',
   'progress.cancel': 'Cancel',
   'progress.cancelling': 'Cancelling…',
@@ -488,7 +508,7 @@ const EN: Record<MessageKey, string> = {
   'progress.dismiss': 'Dismiss',
 
   'review.empty.title': 'No plan yet',
-  'review.empty.body': 'The model writes a scene-by-scene draft from the topic and format, the critic reviews it, and you pick video or still and fix prompts. Planning is free.',
+  'review.empty.body': 'The model writes a scene-by-scene draft from the topic and format, the critic reviews it, and you pick video or still and fix prompts. Planning is free with your Claude subscription; with Gemini every call is billed to your API key.',
   'review.version': 'Plan v{n}',
   'review.edited': 'edited',
   'review.hook': 'Hook',
@@ -534,6 +554,7 @@ const EN: Record<MessageKey, string> = {
   'review.issues': 'Rule notes',
   'review.warnings': 'Warnings',
   'review.saving': 'Saving plan…',
+  'review.lockedRun': 'editing is off while the plan is written',
   'review.saved': 'Plan saved',
   'review.saveError': 'Plan not saved',
   'review.conflict': 'The plan changed elsewhere; the local edit was not saved.',
@@ -547,7 +568,8 @@ const EN: Record<MessageKey, string> = {
   'costMeter.cap': 'cap {cap}',
   'costMeter.noCap': 'no cap',
   'costMeter.over': 'Over the cap',
-  'costMeter.free': 'Planning is free; only images and clips are paid, after approval.',
+  'costMeter.free': 'Planning is free with your Claude subscription; only images and clips are paid, after approval.',
+  'costMeter.planPaid': 'The plan is written with the Gemini API: 1–4 paid calls per plan (per token, not counted here). Images and clips are paid separately, after approval.',
 };
 
 export const MESSAGES: Readonly<Record<FactoryLanguage, Readonly<Record<MessageKey, string>>>> = { tr: TR, en: EN };

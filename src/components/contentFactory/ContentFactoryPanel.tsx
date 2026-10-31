@@ -18,8 +18,8 @@ import { PlanPreview } from './PlanPreview';
 import { WorksPicker } from './WorksPicker';
 import { Segmented } from './ui';
 import { PlanStep } from './PlanStep';
-import { usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
-import { planPreviewScenes } from '../../lib/contentFactory/planReview';
+import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
+import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
 
 const BAR_FALLBACK_PX = 53;
 /** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
@@ -62,10 +62,13 @@ export default function ContentFactoryPanel() {
   const format = findFormat(draft.fields.formatId) ?? null;
   const projectId = draft.project?.id ?? null;
   const planState = draft.project?.planState ?? null;
-  const editor = usePlanEditor(projectId, planState, draft.setPlanState);
   const planRun = usePlanRun(projectId, language, run => { if (run.status === 'done') void draft.refreshProject(); });
+  const editor = usePlanEditor(projectId, planState, draft.setPlanState, planRun.run?.status === 'running');
   const enhance = useTopicEnhance({ language, topic: draft.fields.topic, formatId: draft.fields.formatId, projectId, onChange: draft.edit });
   const prices = useUnitPrices();
+  const provider = useFactoryProvider();
+  const planCost = editor.plan ? estimatePlanCost(editor.plan, prices, draft.fields.budgetCapUsd) : null;
+  const railCost = { estimate: planCost, planPaid: provider === 'gemini' };
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -207,18 +210,18 @@ export default function ContentFactoryPanel() {
 
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[184px_minmax(0,1fr)]">
       <div className="cf-scroll hidden min-h-0 overflow-y-auto border-r border-white/[0.07] p-3 md:block">
-        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} />
+        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} />
       </div>
       <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:overflow-hidden">
         <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
-          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} /></div>
+          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} /></div>
           <div key={viewing} className="cf-step-in mx-auto max-w-[760px]">
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
                   <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} />
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
-                    <span className="text-[11px] text-gray-500">{t(language, 'setup.footer')}</span>
+                    <span className={`text-[11px] ${provider === 'gemini' ? 'text-amber-300/80' : 'text-gray-500'}`}>{t(language, provider === 'gemini' ? 'setup.footerPaid' : 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
                       {!draft.project && <button type="button" onClick={() => void draft.save()} className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12px] text-violet-200 hover:bg-violet-500/20"><Save size={14} />{t(language, 'save.action')}</button>}
                       {planState && <button type="button" onClick={() => setViewing('plan')} className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[12px] text-gray-300 hover:bg-white/[0.05]">{t(language, 'step.plan')}<ArrowRight size={14} /></button>}
@@ -234,14 +237,14 @@ export default function ContentFactoryPanel() {
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
                     onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
-                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} />
+                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
           <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} clock={clock}
             fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
-          <EpisodeInspector language={language} fields={draft.fields} project={draft.project} />
+          <EpisodeInspector language={language} fields={draft.fields} project={draft.project} cost={railCost} />
         </aside>
       </div>
     </div>

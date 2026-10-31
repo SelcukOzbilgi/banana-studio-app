@@ -27,7 +27,7 @@ function useTween(value: number): number {
 }
 
 /** Fork: live cost estimate for the plan (images + clips), with the budget cap. */
-export function CostMeter({ language, cost, budgetCapUsd }: { language: FactoryLanguage; cost: PlanCostEstimate; budgetCapUsd: number | null }) {
+export function CostMeter({ language, cost, budgetCapUsd, planPaid = false }: { language: FactoryLanguage; cost: PlanCostEstimate; budgetCapUsd: number | null; planPaid?: boolean }) {
   const total = useTween(cost.totalUsd);
   const approx = (known: boolean) => (known ? '' : '≈ ');
   return <section className={`${CARD_CLASS} p-3`} aria-label={t(language, 'costMeter.title')}>
@@ -55,6 +55,6 @@ export function CostMeter({ language, cost, budgetCapUsd }: { language: FactoryL
       {budgetCapUsd === null ? t(language, 'costMeter.noCap') : t(language, 'costMeter.cap', { cap: formatUsd(language, budgetCapUsd) })}
       {' · '}{cost.approximate ? t(language, 'costMeter.approx') : t(language, 'costMeter.known')}
     </p>
-    <p className="mt-1 text-[10px] text-gray-600">{t(language, 'costMeter.free')}</p>
+    <p className={`mt-1 text-[10px] ${planPaid ? 'text-amber-300/80' : 'text-gray-600'}`}>{t(language, planPaid ? 'costMeter.planPaid' : 'costMeter.free')}</p>
   </section>;
 }

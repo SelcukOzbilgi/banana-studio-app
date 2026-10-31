@@ -39,6 +39,9 @@ export function useFactoryDraft() {
   const dirty = project ? Object.keys(diffDraft(pickDraftFields(project), fields)).length > 0 : false;
   const issues = draftIssues(fields);
 
+  /** The fields of the last update that failed or was refused; autosave does not resend the same fields. */
+  const failedDraft = useRef<DraftFields | null>(null);
+
   const saveOnce = useCallback(async (): Promise<boolean> => {
     const current = projectRef.current, draft = fieldsRef.current;
     if (!current) {
@@ -55,7 +58,8 @@ export function useFactoryDraft() {
     }
     const patch: DraftPatch = diffDraft(pickDraftFields(current), draft);
     if (!Object.keys(patch).length) return true;
-    if (!draft.topic.trim()) { setShowIssues(true); return false; }
+    // Same checks the server applies (empty or too-long topic, long series title): show them, send nothing.
+    if (draftIssues(draft).length) { setShowIssues(true); failedDraft.current = draft; return false; }
     setSaveState('saving'); setError(null);
     try {
       const updated = await updateFactoryProject(current.id, patch, current.revision);
@@ -64,7 +68,7 @@ export function useFactoryDraft() {
       return true;
     } catch (reason) {
       const code = factoryErrorCode(reason);
-      setSaveState('error'); setError(code);
+      setSaveState('error'); setError(code); failedDraft.current = draft;
       // Deleted elsewhere: keep the text so it can be saved again as a new draft.
       if (code === 'CF_NOT_FOUND') { setProject(null); setFocusProject(null); }
       return false;
@@ -84,9 +88,9 @@ export function useFactoryDraft() {
     try { return await run; } finally { running.current = null; }
   }, [saveOnce]);
 
-  // Autosave an existing draft. A conflict waits for the user (no retry loop).
+  // Autosave an existing draft. A conflict waits for the user; any other failure waits for the next edit (no retry loop).
   useEffect(() => {
-    if (!project || !dirty || error === 'CF_CONFLICT') return;
+    if (!project || !dirty || error === 'CF_CONFLICT' || failedDraft.current === fields) return;
     setSaveState(state => state === 'saving' ? state : 'idle');
     const timer = window.setTimeout(() => { void save(); }, AUTOSAVE_MS);
     return () => window.clearTimeout(timer);

@@ -3,11 +3,12 @@ import { CircleDollarSign, Clapperboard, Film, Images, Music, Scissors, Trophy, 
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { estimateSceneCount, findFormat, videoBeatCount, type FactoryLanguage } from '../../lib/contentFactory/formats';
 import type { DraftFields, FactoryProject, FactoryStepId } from '../../lib/contentFactory/project';
-import { formatSavedAt, formatSeconds, t } from '../../lib/contentFactory/i18n';
+import { formatSavedAt, formatSeconds, formatUsd, t } from '../../lib/contentFactory/i18n';
 import { Badge, CARD_CLASS } from './ui';
+import { costNoteKeys, type FactoryCostSummary } from './StepRail';
 
 /** Fork: right column — what this episode is, which model writes, how it is paid. */
-export function EpisodeInspector({ language, fields, project }: { language: FactoryLanguage; fields: DraftFields; project: FactoryProject | null }) {
+export function EpisodeInspector({ language, fields, project, cost }: { language: FactoryLanguage; fields: DraftFields; project: FactoryProject | null; cost?: FactoryCostSummary }) {
   const format = findFormat(fields.formatId) ?? null;
   const rows: [string, React.ReactNode][] = [
     [t(language, 'inspector.format'), format?.title ?? t(language, 'inspector.noFormat')],
@@ -30,7 +31,11 @@ export function EpisodeInspector({ language, fields, project }: { language: Fact
       <EnhanceModelBadge slot="contentFactory" />
     </div>
     <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2.5 py-2 text-[10.5px] text-gray-500">
-      <CircleDollarSign size={13} className="shrink-0 text-gray-600" aria-hidden="true" />{t(language, 'cost.none')}
+      <CircleDollarSign size={13} className="shrink-0 text-gray-600" aria-hidden="true" />
+      <span className="min-w-0">
+        {cost?.estimate && <span className={`mr-1 font-semibold tabular-nums ${cost.estimate.overBudget ? 'text-amber-300' : 'text-gray-300'}`}>{cost.estimate.approximate ? '≈ ' : ''}{formatUsd(language, cost.estimate.totalUsd)}</span>}
+        {costNoteKeys(cost).map(key => <span key={key} className={`block ${key === 'cost.geminiExtra' ? 'text-amber-300/70' : ''}`}>{t(language, key)}</span>)}
+      </span>
     </div>
     <p className="mt-2 text-[10px] text-gray-600">{project ? t(language, 'inspector.updated', { time: formatSavedAt(language, project.updatedAt) }) : t(language, 'inspector.notSaved')}</p>
   </section>;

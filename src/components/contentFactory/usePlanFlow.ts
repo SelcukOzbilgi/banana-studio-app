@@ -3,7 +3,8 @@ import type { FactoryLanguage } from '../../lib/contentFactory/formats';
 import type { DraftPatch } from '../../lib/contentFactory/project';
 import { topicWithHook, type EpisodePlan, type PlanRunView, type PlanState, type TopicEnhanceResult, type UnitPrices } from '../../lib/contentFactory/planReview';
 import { t } from '../../lib/contentFactory/i18n';
-import { factoryErrorCode, type FactoryErrorCode } from '../../services/contentFactoryService';
+import { factoryErrorCode, getFactoryUiState, setFactoryPlanning, type FactoryErrorCode } from '../../services/contentFactoryService';
+import { useEnhanceModelState } from '../../services/enhanceModelService';
 import {
   cancelFactoryPlan, enhanceFactoryTopic, getFactoryPlanRun, loadFactoryUnitPrices, requestErrorText, saveFactoryPlan, startFactoryPlan,
 } from '../../services/contentFactoryPlanService';
@@ -21,6 +22,13 @@ export function usePlanRun(projectId: string | null, language: FactoryLanguage, 
   const runRef = useRef(run); runRef.current = run;
 
   useEffect(() => { setRun(null); setStartError(null); setCancelling(false); }, [projectId]);
+  // The launcher keeps following a running plan after the panel closes.
+  useEffect(() => {
+    if (!projectId || !run) return;
+    if (run.status === 'running') setFactoryPlanning({ projectId, status: 'running' });
+    // Seen in the panel: nothing left for the launcher to report.
+    else if (getFactoryUiState().planning?.projectId === projectId) setFactoryPlanning(null);
+  }, [projectId, run]);
 
   // Poll: once on open (resume), then every POLL_MS while running.
   const running = run?.status === 'running';
@@ -70,7 +78,9 @@ export type PlanSaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
 const PLAN_AUTOSAVE_MS = 700;
 
 /** Fork: local copy of the stored plan; every edit is saved after a short pause with the plan revision it was based on. */
-export function usePlanEditor(projectId: string | null, stored: PlanState | null | undefined, onSaved: (state: PlanState) => void) {
+export function usePlanEditor(projectId: string | null, stored: PlanState | null | undefined, onSaved: (state: PlanState) => void, locked = false) {
+  // While a regeneration or critique runs the plan is read-only: the run's result would replace it.
+  const lockedRef = useRef(locked); lockedRef.current = locked;
   const [plan, setPlan] = useState<EpisodePlan | null>(stored?.plan ?? null);
   const [saveState, setSaveState] = useState<PlanSaveState>('idle');
   const [error, setError] = useState<FactoryErrorCode | null>(null);
@@ -87,8 +97,9 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
   }, [stored, projectId]);
 
   const dirty = !!plan && !!base.current && plan !== base.current.plan;
+  // A failed save waits for the next edit (edit() resets the state) instead of retrying in a loop.
   useEffect(() => {
-    if (!dirty || !projectId || saveState === 'conflict') return;
+    if (!dirty || !projectId || saveState === 'conflict' || saveState === 'error') return;
     const timer = window.setTimeout(async () => {
       const sending = latest.current, from = base.current;
       if (!sending || !from) return;
@@ -110,6 +121,7 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
   }, [plan, dirty, projectId, saveState]);
 
   const edit = useCallback((change: (plan: EpisodePlan) => EpisodePlan) => {
+    if (lockedRef.current) return;
     setPlan(current => current ? change(current) : current);
     setSaveState(state => state === 'conflict' ? state : 'idle');
   }, []);
@@ -133,6 +145,17 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
   const latest = useRef(input); latest.current = input;
 
   useEffect(() => () => abort.current?.abort(), []);
+  // Another episode: drop a running request, its suggestion and the undo offer (they belong to the old topic).
+  // A new draft getting its first id (null → id) is the same episode, so that keeps them.
+  const episode = useRef({ id: input.projectId, generation: 0 });
+  useEffect(() => {
+    const previous = episode.current.id;
+    episode.current.id = input.projectId;
+    if (previous === input.projectId || (previous === null && input.projectId !== null)) return;
+    episode.current.generation += 1;
+    abort.current?.abort(); abort.current = null;
+    setStatus('idle'); setResult(null); setError(null); setUndoTopic(null);
+  }, [input.projectId]);
   // The undo offer fades after 10 s (10 §5).
   useEffect(() => {
     if (undoTopic === null) return;
@@ -146,13 +169,14 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    const generation = episode.current.generation;
     setStatus('running'); setError(null); setResult(null);
     try {
       const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language }, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || episode.current.generation !== generation) return;
       setResult(value); setStatus('done');
     } catch (reason) {
-      if (controller.signal.aborted) { setStatus('idle'); return; }
+      if (controller.signal.aborted || episode.current.generation !== generation) { if (episode.current.generation === generation) setStatus('idle'); return; }
       setError(requestErrorText(reason, language, t(language, 'enhance.error'))); setStatus('error');
     }
   }, []);
@@ -177,6 +201,11 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
   return { status, result, error, undoTopic, run, stop, accept, reject, undo, pickHook };
 }
 export type TopicEnhanceController = ReturnType<typeof useTopicEnhance>;
+
+/** Which provider writes plans and runs topic Enhance: the Content Factory badge slot (Gemini is billed per token). */
+export function useFactoryProvider(): 'claude' | 'gemini' {
+  return useEnhanceModelState().models.contentFactory.startsWith('gemini') ? 'gemini' : 'claude';
+}
 
 /** Unit prices for the cost meter (read once per session). */
 export function useUnitPrices(): UnitPrices {

@@ -6,7 +6,7 @@ import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_M
 import { formatSeconds, t } from '../../lib/contentFactory/i18n';
 import { Badge, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import { markAddedWords } from '../../lib/contentFactory/planReview';
-import type { TopicEnhanceController } from './usePlanFlow';
+import { useFactoryProvider, type TopicEnhanceController } from './usePlanFlow';
 
 interface SetupStepProps {
   language: FactoryLanguage;
@@ -21,6 +21,7 @@ interface SetupStepProps {
  * topic, length, budget, who writes the plan, critic and payment mode. */
 export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance }: SetupStepProps) {
   const id = useId();
+  const provider = useFactoryProvider();
   const format = findFormat(fields.formatId) ?? null;
   const shownFormat = format ?? BOGAZ_DUELLOSU;
   const scenes = estimateSceneCount(fields.durationSec, format);
@@ -114,7 +115,7 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
     <section className={`${CARD_CLASS} p-3`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white"><Wand2 size={14} className="text-violet-300" />{t(language, 'setup.planner')}<Badge tone="free">Claude · Gemini</Badge></div>
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white"><Wand2 size={14} className="text-violet-300" />{t(language, 'setup.planner')}{provider === 'gemini' ? <Badge tone="warn">{t(language, 'setup.plannerPaid')}</Badge> : <Badge tone="free">{t(language, 'setup.plannerFree')}</Badge>}</div>
           <p className="mt-1 max-w-[52ch] text-[11px] leading-snug text-gray-500">{t(language, 'setup.plannerHint')}</p>
         </div>
         <EnhanceModelBadge slot="contentFactory" />

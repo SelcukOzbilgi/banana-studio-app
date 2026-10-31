@@ -41,8 +41,10 @@ export interface FactoryUiState {
   projects: ProjectSummary[] | null;
   /** Project to open next time the panel mounts (resume). */
   focusProjectId: string | null;
+  /** Plan run the launcher follows while the panel is closed (10 §2.1 "Plan yazılıyor"), and how the last one ended. */
+  planning: { projectId: string; status: 'running' | 'done' | 'failed' | 'cancelled' } | null;
 }
-let state: FactoryUiState = { open: false, language: DEFAULT_FACTORY_LANGUAGE, projects: null, focusProjectId: null };
+let state: FactoryUiState = { open: false, language: DEFAULT_FACTORY_LANGUAGE, projects: null, focusProjectId: null, planning: null };
 const listeners = new Set<() => void>();
 const update = (next: Partial<FactoryUiState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -50,7 +52,16 @@ const snapshot = () => state;
 export const getFactoryUiState = snapshot;
 export const useFactoryUi = (): FactoryUiState => useSyncExternalStore(subscribe, snapshot, snapshot);
 
-export const openContentFactory = (projectId: string | null = null) => update({ open: true, focusProjectId: projectId ?? state.focusProjectId });
+export const openContentFactory = (projectId: string | null = null) => update({
+  open: true, focusProjectId: projectId ?? state.planning?.projectId ?? state.focusProjectId,
+  // Opening the panel shows a finished run's outcome there; the launcher returns to idle.
+  planning: state.planning?.status === 'running' ? state.planning : null,
+});
+/** Follows a plan run for the launcher; null clears it. */
+export const setFactoryPlanning = (planning: FactoryUiState['planning']) => {
+  const same = planning?.projectId === state.planning?.projectId && planning?.status === state.planning?.status;
+  if (!same) update({ planning });
+};
 export const closeContentFactory = () => update({ open: false });
 
 let settingsRead: Promise<void> | null = null;
