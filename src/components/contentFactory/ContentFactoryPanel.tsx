@@ -7,7 +7,8 @@ import {
 import { findFormat } from '../../lib/contentFactory/formats';
 import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
-import { FACTORY_LANGUAGES, t, type MessageKey } from '../../lib/contentFactory/i18n';
+import { FACTORY_LANGUAGES, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
+import { budgetOverage, getBudgetCapUsd } from '../../lib/contentFactory/budget';
 import { FOREIGN_TARGET_SELECTOR, TEXT_TARGET_SELECTOR, factoryKeyAction, type KeyZone } from '../../lib/contentFactory/shortcutScope';
 import { useFactoryDraft } from './useFactoryDraft';
 import { StepRail } from './StepRail';
@@ -68,7 +69,9 @@ export default function ContentFactoryPanel() {
   const prices = useUnitPrices();
   const provider = useFactoryProvider();
   const planCost = editor.plan ? estimatePlanCost(editor.plan, prices, draft.fields.budgetCapUsd) : null;
-  const railCost = { estimate: planCost, planPaid: provider === 'gemini' };
+  const capUsd = getBudgetCapUsd(draft.fields);
+  const overByUsd = planCost ? budgetOverage(planCost.totalUsd, capUsd) : null;
+  const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd };
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -206,9 +209,9 @@ export default function ContentFactoryPanel() {
           <Save size={15} />{t(language, 'save.action')}<kbd className="font-mono text-[10.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
         </button>}
         {createBlocker && !running && <BlockerHint text={createBlocker} onFix={fixBlocker} className="max-w-[220px] truncate" />}
-        <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500">
-          {running ? <><Loader2 size={15} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}<ArrowRight size={15} /></>}
+        <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? (overByUsd ? t(language, 'budget.overBy', { amount: formatUsd(language, overByUsd) }) : undefined)}
+          className={`flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] font-bold text-gray-900 ${overByUsd ? 'bg-amber-300 hover:bg-amber-200' : 'bg-lime-300 hover:bg-lime-200'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500`}>
+          {running ? <><Loader2 size={15} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}{overByUsd ? <span className="font-semibold">· {t(language, 'budget.overBy', { amount: formatUsd(language, overByUsd) })}</span> : null}<ArrowRight size={15} /></>}
         </button>
         <Segmented label={t(language, 'panel.language')} value={language} onChange={value => void setFactoryLanguage(value)}
           options={FACTORY_LANGUAGES.map(value => ({ value, label: value.toUpperCase() }))} />

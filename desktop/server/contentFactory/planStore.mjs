@@ -2,7 +2,7 @@
 // `planState`. The draft fields keep their own `revision`; plan writes use a
 // separate `planState.planRevision`, so a setup autosave and a plan edit never
 // refuse each other. No provider calls, keys or network here.
-import { PROJECT_SCHEMA_VERSION } from '../../../src/lib/contentFactory/project.ts';
+import { PROJECT_SCHEMA_VERSION, migrateProject } from '../../../src/lib/contentFactory/project.ts';
 import { resolveFormat } from './plan/formats/index.mjs';
 import { buildPlanSchema, estimateCost, validatePlan, validateSchema } from './plan/schema.mjs';
 
@@ -21,7 +21,7 @@ const transaction = (workspace, run) => {
 export function readProject(workspace, id) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw failure('CF_INVALID', 'Invalid project id.');
   const row = workspace.get(PROJECTS, id);
-  return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? row : null;
+  return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? migrateProject(row) : null;
 }
 
 /** User edits may set any number of video scenes (0..N): the count is information, not a rule. */

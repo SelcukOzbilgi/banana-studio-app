@@ -65,7 +65,7 @@ test('draft defaults: Claude-written plan with the critic on, paid once from a c
 
 test('patch validation refuses unknown fields and wrong values', () => {
   assert.deepEqual(sanitizeDraftPatch({ topic: 'x', durationSec: 45 }), { ok: true, patch: { topic: 'x', durationSec: 45 } });
-  for (const bad of [null, [], { nope: 1 }, { durationSec: '30' }, { budgetCapUsd: 15 }, { planner: { strategy: 'x', critic: true } }, { planner: { strategy: 'single', critic: true, extra: 1 } }, { title: 5 }])
+  for (const bad of [null, [], { nope: 1 }, { durationSec: '30' }, { budgetCapUsd: 1001 }, { budgetCapUsd: 1.005 }, { budgetCapUsd: 'none' }, { planner: { strategy: 'x', critic: true } }, { planner: { strategy: 'single', critic: true, extra: 1 } }, { title: 5 }])
     assert.equal(sanitizeDraftPatch(bad).ok, false, JSON.stringify(bad));
 });
 

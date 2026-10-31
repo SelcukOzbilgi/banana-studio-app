@@ -7,7 +7,7 @@ import { formatUsd, t } from '../../lib/contentFactory/i18n';
 import type { PlanCostEstimate } from '../../lib/contentFactory/planReview';
 
 /** Cost summary shared by the rail and the inspector: the plan's image/clip estimate once a plan exists. */
-export interface FactoryCostSummary { estimate: PlanCostEstimate | null; planPaid: boolean }
+export interface FactoryCostSummary { estimate: PlanCostEstimate | null; planPaid: boolean; capUsd?: number | null; overByUsd?: number | null }
 
 /** Note under a cost summary: how the number is made, and that Gemini planning calls are billed outside it. */
 export const costNoteKeys = (cost: FactoryCostSummary | undefined) => [
@@ -49,6 +49,8 @@ export function StepRail({ language, projectStep, viewing, onSelect, subtitle = 
       <div className="px-2.5 text-[11px] leading-relaxed text-gray-500">
         <div className="mb-1 font-semibold uppercase tracking-[0.06em] text-gray-600">{t(language, 'cost.title')}</div>
         {(['cost.spent', 'cost.approved', 'cost.remaining'] as const).map(key => <div key={key} className="flex justify-between gap-2"><span>{t(language, key)}</span><span className={`tabular-nums ${key === 'cost.remaining' && cost?.estimate?.overBudget ? 'text-amber-300' : 'text-gray-400'}`}>{values[key]}</span></div>)}
+        <div className="flex justify-between gap-2"><span>{t(language, 'cost.cap')}</span><span className={`tabular-nums ${cost?.overByUsd ? 'text-amber-300' : 'text-gray-400'}`}>{cost?.capUsd == null ? t(language, 'setup.budgetNone') : formatUsd(language, cost.capUsd)}</span></div>
+        {cost?.overByUsd ? <div role="status" className="mt-1 text-[10.5px] font-semibold text-amber-300">{t(language, 'budget.overBy', { amount: formatUsd(language, cost.overByUsd) })}</div> : null}
         {costNoteKeys(cost).map(key => <div key={key} className={`mt-1 text-[10.5px] ${key === 'cost.geminiExtra' ? 'text-amber-300/70' : 'text-gray-600'}`}>{t(language, key)}</div>)}
       </div>
     </nav>

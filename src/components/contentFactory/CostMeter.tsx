@@ -1,3 +1,4 @@
+import { budgetOverage } from '../../lib/contentFactory/budget';
 import React, { useEffect, useRef, useState } from 'react';
 import { CircleDollarSign } from 'lucide-react';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
@@ -29,12 +30,13 @@ function useTween(value: number): number {
 /** Fork: live cost estimate for the plan (images + clips), with the budget cap. */
 export function CostMeter({ language, cost, budgetCapUsd, planPaid = false }: { language: FactoryLanguage; cost: PlanCostEstimate; budgetCapUsd: number | null; planPaid?: boolean }) {
   const total = useTween(cost.totalUsd);
+  const overBy = budgetOverage(cost.totalUsd, budgetCapUsd);
   const approx = (known: boolean) => (known ? '' : '≈ ');
   return <section className={`${CARD_CLASS} p-3`} aria-label={t(language, 'costMeter.title')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2 text-[12px] font-semibold text-white"><CircleDollarSign size={14} className="text-lime-300" aria-hidden="true" />{t(language, 'costMeter.title')}</div>
       <div className="flex items-center gap-2">
-        {cost.overBudget && <Badge tone="warn">{t(language, 'costMeter.over')}</Badge>}
+        {cost.overBudget && <Badge tone="warn">{overBy != null ? t(language, 'budget.overBy', { amount: formatUsd(language, overBy) }) : t(language, 'costMeter.over')}</Badge>}
         <span key={cost.totalUsd} role="status" aria-live="polite" className={`cf-bump text-[18px] font-bold tabular-nums ${cost.overBudget ? 'text-amber-300' : 'text-lime-300'}`}>
           {cost.approximate ? '≈ ' : ''}{formatUsd(language, total)}
         </span>

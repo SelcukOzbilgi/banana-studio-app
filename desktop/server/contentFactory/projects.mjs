@@ -6,7 +6,7 @@
 // Slice 1 has no provider calls, keys or network here.
 import { randomUUID } from 'node:crypto';
 import {
-  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, sanitizeDraftPatch, summarizeProject,
+  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, migrateProject, sanitizeDraftPatch, summarizeProject,
 } from '../../../src/lib/contentFactory/project.ts';
 import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
 import { updatePlan } from './planStore.mjs';
@@ -37,7 +37,8 @@ const transaction = (workspace, run) => {
   catch (error) { workspace.db.exec('ROLLBACK'); throw error; }
 };
 
-const projects = workspace => workspace.all(PROJECTS).filter(row => row && row.schemaVersion === PROJECT_SCHEMA_VERSION);
+// Rows are migrated on read (older builds stored the budget cap as text).
+const projects = workspace => workspace.all(PROJECTS).filter(row => row && row.schemaVersion === PROJECT_SCHEMA_VERSION).map(migrateProject);
 
 function create(workspace, args) {
   const result = sanitizeDraftPatch(args.p_draft ?? {});
@@ -75,7 +76,7 @@ function update(workspace, args) {
     if (!current || current.schemaVersion !== PROJECT_SCHEMA_VERSION) throw failure('CF_NOT_FOUND', 'Draft not found.');
     // Another window (or the other app build) saved first: refuse instead of overwriting.
     if (current.revision !== args.p_revision) throw failure('CF_CONFLICT', 'The draft changed elsewhere.');
-    const next = { ...applyDraftPatch(current, result.patch), updatedAt: Math.max(Date.now(), current.updatedAt + 1), revision: current.revision + 1 };
+    const next = { ...applyDraftPatch(migrateProject(current), result.patch), updatedAt: Math.max(Date.now(), current.updatedAt + 1), revision: current.revision + 1 };
     // A series always has a name; clearing the field keeps the current one.
     if (!next.seriesTitle) next.seriesTitle = current.seriesTitle;
     if (!next.topic.trim()) throw failure('CF_INVALID', 'A draft needs a topic.');
@@ -99,7 +100,7 @@ export function contentFactoryRpc(workspace, name, args = {}) {
       return projects(workspace).map(summarizeProject).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)).slice(0, 500);
     case 'get_content_factory_project': {
       const row = workspace.get(PROJECTS, requireId(args.p_id));
-      return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? row : null;
+      return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? migrateProject(row) : null;
     }
     case 'create_content_factory_project': return create(workspace, args);
     case 'update_content_factory_project': return update(workspace, args);

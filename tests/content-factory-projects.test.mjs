@@ -88,7 +88,7 @@ test('free mode drops the format card', () => {
 test('invalid input is rejected with a code and nothing is written', () => {
   for (const draft of [
     {}, { topic: '   ' }, { topic: TOPIC, extra: 1 }, { topic: TOPIC, durationSec: 31 }, { topic: TOPIC, formatId: 'unknown' },
-    { topic: TOPIC, planner: { strategy: 'single' } }, { topic: TOPIC, paymentMode: 'later' }, { topic: TOPIC, budgetCapUsd: 5 },
+    { topic: TOPIC, planner: { strategy: 'single' } }, { topic: TOPIC, paymentMode: 'later' }, { topic: TOPIC, budgetCapUsd: 0.25 }, { topic: TOPIC, budgetCapUsd: '10' },
     { topic: 'x'.repeat(2001) }, { topic: TOPIC, title: 'x'.repeat(121) }, { topic: TOPIC, styleMode: 'free', formatId: 'bogaz-duellosu' }, 'text',
   ]) assert.equal(code('create_content_factory_project', { p_draft: draft }), 'CF_INVALID', JSON.stringify(draft).slice(0, 60));
   assert.deepEqual(ok('list_content_factory_projects'), []);
