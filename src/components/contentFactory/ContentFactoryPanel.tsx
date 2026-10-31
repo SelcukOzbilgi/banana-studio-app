@@ -14,6 +14,7 @@ import { StepRail } from './StepRail';
 import { SetupStep } from './SetupStep';
 import { EmptyStep, EpisodeInspector } from './EpisodeInspector';
 import { PersistentPreview, SceneStrip, usePreviewClock } from './PersistentPreview';
+import { PlanPreview } from './PlanPreview';
 import { WorksPicker } from './WorksPicker';
 import { Segmented } from './ui';
 import { PlanStep } from './PlanStep';
@@ -238,7 +239,8 @@ export default function ContentFactoryPanel() {
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />
+          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} clock={clock}
+            fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} />
         </aside>
       </div>

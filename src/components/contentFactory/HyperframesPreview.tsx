@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, Download, Loader2, RefreshCw } from 'lucid
 /**
  * Content Factory preview: `<hyperframes-player>` (@hyperframes/player 0.8.221,
  * bundled by Vite, loaded with a dynamic import; no CDN) plus the HyperFrames
- * runtime card. Not wired into the step shell yet.
+ * runtime card. The panel uses both through PlanPreview.tsx (draft animatic).
  *
  * The desktop server serves composed projects at
  * `/content-factory/preview/<runId>/index.html` (only run ids it registered),
@@ -34,6 +34,8 @@ export interface HyperframesPreviewProps {
   onTimeUpdate?: (currentSec: number) => void;
   /** Called with a readable message when the player reports an error. */
   onError?: (message: string) => void;
+  /** Receives the `<hyperframes-player>` element once created (null when it goes away), e.g. to call `seek()`. */
+  onPlayer?: (player: HTMLElement | null) => void;
   className?: string;
 }
 
@@ -105,11 +107,11 @@ export function runtimeSrcFor(src: string) {
 let playerModule: Promise<unknown> | null = null;
 const loadPlayer = () => (playerModule ??= import('@hyperframes/player'));
 
-export function HyperframesPreview({ src, lang = 'tr', aspect = '9:16', controls = true, autoplay = false, muted = false, showRuntime = true, onReady, onTimeUpdate, onError, className = '' }: HyperframesPreviewProps) {
+export function HyperframesPreview({ src, lang = 'tr', aspect = '9:16', controls = true, autoplay = false, muted = false, showRuntime = true, onReady, onTimeUpdate, onError, onPlayer, className = '' }: HyperframesPreviewProps) {
   const t = TEXT[lang];
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onReady, onTimeUpdate, onError });
-  callbacks.current = { onReady, onTimeUpdate, onError };
+  const callbacks = useRef({ onReady, onTimeUpdate, onError, onPlayer });
+  callbacks.current = { onReady, onTimeUpdate, onError, onPlayer };
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
@@ -137,8 +139,9 @@ export function HyperframesPreview({ src, lang = 'tr', aspect = '9:16', controls
       for (const name of ['error', 'playbackerror']) player.addEventListener(name, event => fail(String((event as CustomEvent).detail?.message || t.playerFailed)));
       player.setAttribute('src', src);
       container.replaceChildren(player);
+      callbacks.current.onPlayer?.(player);
     }).catch(() => fail(t.playerFailed));
-    return () => { cancelled = true; (player as unknown as { pause?: () => void } | null)?.pause?.(); player?.remove(); };
+    return () => { cancelled = true; (player as unknown as { pause?: () => void } | null)?.pause?.(); if (player) callbacks.current.onPlayer?.(null); player?.remove(); };
   }, [src, controls, muted, autoplay, t]);
 
   return <div className={`space-y-3 ${className}`}>

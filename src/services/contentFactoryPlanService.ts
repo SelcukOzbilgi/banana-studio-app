@@ -70,3 +70,12 @@ export function loadFactoryUnitPrices(): Promise<UnitPrices> {
     .catch(() => { pricesRead = null; return { imageUsd: null, videoClipUsd: null }; });
   return pricesRead;
 }
+
+/** Draft preview: the server composes the saved plan with local placeholder frames (no image calls) and returns the player URL. */
+export interface DraftPreview {
+  url: string; runId: string; durationSec: number; sceneCount: number; planRevision: number | null;
+  warnings: { sceneId: string | null; code: string; en: string; tr: string }[];
+  cues: { sceneId: string; startSec: number; kind: 'sfx' | 'music'; name: string }[];
+}
+export const composeFactoryPreview = (projectId: string, lang: FactoryLanguage, signal?: AbortSignal) =>
+  send<{ preview: DraftPreview }>('/api/content-factory-preview', { method: 'POST', body: { projectId, lang }, signal }).then(data => data.preview);

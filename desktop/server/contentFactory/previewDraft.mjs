@@ -58,7 +58,9 @@ export function gradientPng({ width, height, top, bottom, bandAt = 0.5 }) {
 /** Placeholder colours for scene `index`: its first character's signature colour, else a palette colour. */
 export function placeholderColors(plan, scene, index) {
   const byId = new Map((plan.characters ?? []).map(c => [c.id, c.signatureColor]));
-  const accent = (scene.characterIds ?? []).map(id => byId.get(id)).find(c => typeof c === 'string' && HEX.test(c)) ?? PALETTE[index % PALETTE.length];
+  // Rotate through the scene's characters so a run of two-fighter scenes alternates colours.
+  const colors = (scene.characterIds ?? []).map(id => byId.get(id)).filter(c => typeof c === 'string' && HEX.test(c));
+  const accent = colors.length ? colors[index % colors.length] : PALETTE[index % PALETTE.length];
   const dark = '#0b0d14';
   return { top: `#${mix(rgb(accent), rgb(dark), 0.35).map(v => v.toString(16).padStart(2, '0')).join('')}`, bottom: dark, bandAt: 0.3 + ((index * 0.17) % 0.4) };
 }
