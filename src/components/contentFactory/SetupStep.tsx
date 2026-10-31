@@ -85,7 +85,7 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
             </button>
             : <button type="button" onClick={() => void enhance.run()} disabled={!fields.topic.trim()} title={t(language, 'enhance.hint')}
               className="cf-shimmer flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:cursor-not-allowed disabled:opacity-50">
-              <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[9.5px] text-gray-400">⌘⇧E</kbd>
+              <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[10.5px] text-gray-400">⌘⇧E</kbd>
             </button>}
           <EnhanceModelBadge slot="contentFactory" />
           {enhance.undoTopic !== null && <button type="button" onClick={enhance.undo} className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10.5px] text-gray-300 hover:bg-white/[0.05]"><Undo2 size={11} />{t(language, 'enhance.undo')}</button>}

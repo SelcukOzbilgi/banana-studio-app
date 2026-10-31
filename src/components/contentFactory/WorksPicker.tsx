@@ -54,7 +54,7 @@ export function WorksPicker({ language, projects, currentId, currentSeriesId, on
       <div className="cf-scroll max-h-[50vh] overflow-y-auto p-1">
         {!projects?.length && <p className="px-2.5 py-3 text-[11.5px] text-gray-500">{t(language, 'panel.worksEmpty')}</p>}
         {[...groups.values()].map(episodes => <div key={episodes[0].seriesId} className="py-1">
-          <div className="px-2.5 pb-1 pt-1.5 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-gray-600">{episodes[0].seriesTitle}</div>
+          <div className="px-2.5 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600">{episodes[0].seriesTitle}</div>
           {episodes.map(project => <div key={project.id} className={`group flex items-center gap-1 rounded-lg ${project.id === currentId ? 'bg-violet-500/10' : ''}`}>
             <button type="button" role="menuitem" onClick={() => { onOpen(project.id); close(); }} className="min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-left hover:bg-white/[0.05] focus:bg-white/[0.05] focus:outline-none">
               <span className="flex items-center justify-between gap-2"><span className="truncate text-[12px] text-gray-100">{project.title}</span><span className="shrink-0 text-[10px] tabular-nums text-gray-600">{formatSavedAt(language, project.updatedAt)}</span></span>

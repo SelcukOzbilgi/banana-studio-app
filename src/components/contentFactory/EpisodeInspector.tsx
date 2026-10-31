@@ -18,16 +18,16 @@ export function EpisodeInspector({ language, fields, project, cost }: { language
     [t(language, 'inspector.payment'), t(language, `setup.payment.${fields.paymentMode}` as const)],
     [t(language, 'inspector.budget'), fields.budgetCapUsd === null ? t(language, 'setup.budgetNone') : `$${fields.budgetCapUsd}`],
   ];
-  return <section className={`${CARD_CLASS} p-3`} aria-label={t(language, 'inspector.title')}>
+  return <section className={`${CARD_CLASS} p-4`} aria-label={t(language, 'inspector.title')}>
     <div className="flex items-center justify-between gap-2">
-      <h3 className="text-[12.5px] font-semibold text-white">{t(language, 'inspector.title')}</h3>
+      <h3 className="text-[13.5px] font-semibold text-white">{t(language, 'inspector.title')}</h3>
       {format && <Badge tone="info">{t(language, 'inspector.videoHint', { count: videoBeatCount(format), min: format.recommendedVideoRange[0], max: format.recommendedVideoRange[1] })}</Badge>}
     </div>
-    <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[11px]">
+    <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-[12px]">
       {rows.map(([label, value]) => <React.Fragment key={label}><dt className="text-gray-500">{label}</dt><dd className="truncate text-right text-gray-200">{value}</dd></React.Fragment>)}
     </dl>
     <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
-      <span className="text-[11px] text-gray-500">{t(language, 'inspector.model')}</span>
+      <span className="text-[12px] text-gray-500">{t(language, 'inspector.model')}</span>
       <EnhanceModelBadge slot="contentFactory" />
     </div>
     <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2.5 py-2 text-[10.5px] text-gray-500">

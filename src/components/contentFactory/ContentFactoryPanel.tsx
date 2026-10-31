@@ -83,6 +83,15 @@ export default function ContentFactoryPanel() {
 
   // "Planı oluştur": needs a format and a topic; an unsaved draft is saved first.
   const createBlocker = !format ? t(language, 'plan.needsFormat') : !draft.fields.topic.trim() ? t(language, 'plan.needsTopic') : null;
+  // The plan step's blocker hint is a link back to setup; a missing topic also focuses the topic field.
+  const [focusTopic, setFocusTopic] = useState(0);
+  const fixBlocker = useCallback(() => {
+    setViewing('setup');
+    if (format && !draft.fields.topic.trim()) setFocusTopic(n => n + 1);
+  }, [format, draft.fields.topic]);
+  useEffect(() => {
+    if (focusTopic && viewing === 'setup') topicRef.current?.focus();
+  }, [focusTopic, viewing]);
   const canCreate = !createBlocker && !running;
   const createPlan = useCallback(async () => {
     if (createBlocker || running) return;
@@ -168,39 +177,40 @@ export default function ContentFactoryPanel() {
     : draft.project && !draft.dirty ? t(language, 'save.saved') : t(language, 'save.unsaved');
 
   return <div ref={panelRef} tabIndex={-1} role="region" aria-label="Content Factory" onKeyDown={onKeyDown}
-    style={{ top }} className="cf-overlay absolute inset-x-0 bottom-0 z-[130] flex flex-col bg-[#0d1117] text-[12px] text-gray-200 outline-none">
+    style={{ top, '--cf-top': `${top}px` } as React.CSSProperties} className="cf-overlay cf-scale-root absolute inset-x-0 bottom-0 z-[130] overflow-hidden bg-[#0d1117] text-gray-200 outline-none">
+    <div className="cf-scale flex flex-col text-[12px]">
 
-    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] px-4 py-2.5">
+    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] px-4 py-2">
       <div className="flex min-w-0 items-center gap-2.5">
-        <button type="button" onClick={close} className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12px] text-gray-400 hover:bg-white/5 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
-          <ArrowLeft size={14} />{t(language, 'panel.back')}
+        <button type="button" onClick={close} className="flex h-9 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-gray-400 hover:bg-white/5 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <ArrowLeft size={16} />{t(language, 'panel.back')}
         </button>
         <span className="h-4 w-px bg-white/10" aria-hidden="true" />
-        <h2 className="truncate text-[15px] font-bold tracking-tight text-white">{title}</h2>
+        <h2 className="truncate text-[16px] font-bold tracking-tight text-white">{title}</h2>
         <WorksPicker language={language} projects={ui.projects} currentId={draft.project?.id ?? null} currentSeriesId={draft.project?.seriesId ?? null}
           onOpen={id => { void draft.open(id); setViewing('setup'); }} onNew={seriesId => { void draft.startNew(seriesId); setViewing('setup'); }} onDelete={draft.remove} />
       </div>
       <div className="flex items-center gap-2">
-        <span role="status" aria-live="polite" key={saveLabel} className={`cf-saved flex items-center gap-1 text-[11px] ${draft.saveState === 'error' ? 'text-red-300' : draft.project && !draft.dirty ? 'text-emerald-300' : 'text-gray-500'}`}>
+        <span role="status" aria-live="polite" key={saveLabel} className={`cf-saved flex items-center gap-1 text-[11.5px] ${draft.saveState === 'error' ? 'text-red-300' : draft.project && !draft.dirty ? 'text-emerald-300' : 'text-gray-500'}`}>
           {draft.saveState === 'saving' ? <Loader2 size={12} className="cf-spin" /> : draft.project && !draft.dirty && draft.saveState !== 'error' ? <Check size={12} /> : null}{saveLabel}
         </span>
         {!draft.project && <button type="button" onClick={() => void draft.save()} title={t(language, 'save.hint')}
-          className="flex items-center gap-1.5 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1.5 text-[11.5px] text-violet-200 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
-          <Save size={13} />{t(language, 'save.action')}<kbd className="font-mono text-[9.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
+          className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12.5px] text-violet-200 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <Save size={15} />{t(language, 'save.action')}<kbd className="font-mono text-[10.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
         </button>}
         <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
-          className="flex h-8 items-center gap-1.5 rounded-xl bg-lime-300 px-3 text-[11.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500">
-          {running ? <><Loader2 size={13} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}<ArrowRight size={13} /></>}
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500">
+          {running ? <><Loader2 size={15} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}<ArrowRight size={15} /></>}
         </button>
-        <Segmented label={t(language, 'panel.language')} size="sm" value={language} onChange={value => void setFactoryLanguage(value)}
+        <Segmented label={t(language, 'panel.language')} value={language} onChange={value => void setFactoryLanguage(value)}
           options={FACTORY_LANGUAGES.map(value => ({ value, label: value.toUpperCase() }))} />
-        <button type="button" onClick={close} aria-label={t(language, 'panel.close')} className="rounded-lg p-1.5 text-gray-400 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50"><X size={16} /></button>
+        <button type="button" onClick={close} aria-label={t(language, 'panel.close')} className="grid h-9 w-9 place-items-center rounded-lg text-gray-400 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50"><X size={18} /></button>
       </div>
     </header>
 
     {draft.error && <div role="alert" className="flex items-center gap-2 border-b border-amber-400/20 bg-amber-500/[0.08] px-4 py-2 text-[11.5px] text-amber-200">
       <AlertTriangle size={14} className="shrink-0" />{t(language, `error.${draft.error as FactoryErrorCode}` as const)}
-      {draft.error === 'CF_CONFLICT' && <button type="button" onClick={() => void draft.reload()} className="ml-auto rounded-md border border-amber-300/30 px-2 py-0.5 text-[11px] hover:bg-amber-500/10">{t(language, 'error.reload')}</button>}
+      {draft.error === 'CF_CONFLICT' && <button type="button" onClick={() => void draft.reload()} className="ml-auto rounded-md border border-amber-300/30 px-2 py-0.5 text-[11.5px] hover:bg-amber-500/10">{t(language, 'error.reload')}</button>}
     </div>}
     {latest && <div className="flex items-center gap-3 border-b border-white/[0.07] bg-gradient-to-r from-violet-500/[0.08] to-transparent px-4 py-2 text-[11.5px]">
       <span className="font-semibold text-violet-200">{t(language, 'panel.resume')}</span>
@@ -208,14 +218,14 @@ export default function ContentFactoryPanel() {
       <button type="button" onClick={() => void draft.open(latest.id)} className="ml-auto shrink-0 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-200 hover:bg-violet-500/20">{t(language, 'panel.resumeAction')}</button>
     </div>}
 
-    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[184px_minmax(0,1fr)]">
+    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)]">
       <div className="cf-scroll hidden min-h-0 overflow-y-auto border-r border-white/[0.07] p-3 md:block">
         <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} />
       </div>
-      <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:overflow-hidden">
+      <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_var(--cf-aside)] lg:overflow-hidden">
         <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
           <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} /></div>
-          <div key={viewing} className="cf-step-in mx-auto max-w-[760px]">
+          <div key={viewing} className="cf-step-in mx-auto max-w-[1040px]">
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
@@ -223,10 +233,10 @@ export default function ContentFactoryPanel() {
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
                     <span className={`text-[11px] ${provider === 'gemini' ? 'text-amber-300/80' : 'text-gray-500'}`}>{t(language, provider === 'gemini' ? 'setup.footerPaid' : 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
-                      {!draft.project && <button type="button" onClick={() => void draft.save()} className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12px] text-violet-200 hover:bg-violet-500/20"><Save size={14} />{t(language, 'save.action')}</button>}
-                      {planState && <button type="button" onClick={() => setViewing('plan')} className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[12px] text-gray-300 hover:bg-white/[0.05]">{t(language, 'step.plan')}<ArrowRight size={14} /></button>}
+                      {!draft.project && <button type="button" onClick={() => void draft.save()} className="flex h-10 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3.5 text-[12.5px] text-violet-200 hover:bg-violet-500/20"><Save size={15} />{t(language, 'save.action')}</button>}
+                      {planState && <button type="button" onClick={() => setViewing('plan')} className="flex h-10 items-center gap-1.5 rounded-xl border border-white/10 px-3.5 text-[12.5px] text-gray-300 hover:bg-white/[0.05]">{t(language, 'step.plan')}<ArrowRight size={14} /></button>}
                       {!planState && <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
-                        className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800/80 disabled:text-gray-500">{running ? t(language, 'plan.running') : t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>}
+                        className="flex h-10 items-center gap-1.5 rounded-xl bg-lime-300 px-4 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800/80 disabled:text-gray-500">{running ? t(language, 'plan.running') : t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>}
                     </div>
                   </div>
                   {createBlocker && draft.fields.topic.trim() && <p className="mt-2 text-right text-[11px] text-gray-500">{createBlocker}</p>}
@@ -235,7 +245,7 @@ export default function ContentFactoryPanel() {
                   ? <PlanStep language={language} state={planState} plan={editor.plan} onEdit={editor.edit} saveState={editor.saveState}
                     onReloadPlan={() => void draft.refreshProject().then(latest => { if (latest?.planState) editor.adopt(latest.planState); })}
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
-                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker}
+                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
@@ -249,9 +259,10 @@ export default function ContentFactoryPanel() {
       </div>
     </div>
 
-    <footer className="flex h-[58px] shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 py-2">
-      <span className="hidden w-[152px] shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
+    <footer className="flex h-[76px] shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 py-2">
+      <span className="hidden w-[172px] shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
       <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={previewDuration} clock={clock} /></div>
     </footer>
+    </div>
   </div>;
 }

@@ -87,10 +87,10 @@ export function PlanPreview({ language, projectId, planRevision, clock, fallback
     {showPlayer
       ? <figure className="flex w-full flex-col items-center gap-2" aria-label={t(language, 'preview.title')}>
         <HyperframesPreview src={draft.preview!.url} lang={language} aspect="9:16" showRuntime={false} muted autoplay
-          className="w-full max-w-[212px]"
+          className="cf-stage-box"
           onPlayer={element => { player.current = element as SeekablePlayer | null; }}
           onTimeUpdate={time => { reported.current = time; clock.seek(time); }} />
-        <figcaption className="flex max-w-[212px] items-center gap-1.5 text-center text-[10px] leading-snug text-gray-500">
+        <figcaption className="flex max-w-[320px] items-center gap-1.5 text-center text-[11px] leading-snug text-gray-500">
           {draft.status === 'composing' && <Loader2 size={10} className="cf-spin shrink-0" />}
           {t(language, draft.status === 'composing' ? 'preview.composing' : 'preview.draft')}
         </figcaption>

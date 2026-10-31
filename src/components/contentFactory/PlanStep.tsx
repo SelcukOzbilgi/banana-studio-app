@@ -1,5 +1,5 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, Clapperboard, Film, Image as ImageIcon, Loader2, Lock, MessageSquareWarning, RefreshCw, Unlock, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Clapperboard, Film, Image as ImageIcon, Loader2, Lock, MessageSquareWarning, RefreshCw, Unlock, Users, X } from 'lucide-react';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
 import { formatSeconds, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import {
@@ -42,7 +42,7 @@ export function PlanProgress({ language, run, now, cancelling, onCancel, onRetry
       {stages.map((stage, index) => <li key={stage.id} className="flex items-center gap-2">
         {index > 0 && <span className="h-px w-4 bg-white/10" aria-hidden="true" />}
         <span className={`flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-black/20 px-2 py-1 text-[11px] ${stage.state === 'active' ? 'text-violet-200' : 'text-gray-300'}`}>
-          <span className={`grid h-4 w-4 place-items-center rounded-full text-[9px] ${STATE_DOT[stage.state]}`} aria-hidden="true">
+          <span className={`grid h-4 w-4 place-items-center rounded-full text-[10px] ${STATE_DOT[stage.state]}`} aria-hidden="true">
             {stage.state === 'done' ? <Check size={10} strokeWidth={3} /> : stage.state === 'active' ? <Loader2 size={10} className="cf-spin" /> : index + 1}
           </span>
           {t(language, `progress.stage.${stage.id}` as MessageKey)}
@@ -86,6 +86,8 @@ export interface PlanStepProps {
   onRunCritic: () => void;
   canCreate: boolean;
   createBlocker: string | null;
+  /** Opens the setup step to fix the blocker (focuses the topic when it is missing). */
+  onFixBlocker?: () => void;
   critic: boolean;
   onCritic: (critic: boolean) => void;
   budgetCapUsd: number | null;
@@ -107,7 +109,7 @@ export function PlanStep(props: PlanStepProps) {
   </div>;
 }
 
-function EmptyPlan({ language, onCreatePlan, canCreate, createBlocker, critic, onCritic }: PlanStepProps) {
+function EmptyPlan({ language, onCreatePlan, canCreate, createBlocker, onFixBlocker, critic, onCritic }: PlanStepProps) {
   return <div className="grid min-h-[300px] place-items-center rounded-2xl border border-dashed border-white/[0.09] bg-[#0f141b] p-8 text-center">
     <div className="max-w-[440px]">
       <span className="mx-auto grid h-11 w-11 place-items-center rounded-xl border border-violet-400/20 bg-violet-500/10 text-violet-300"><Clapperboard size={20} aria-hidden="true" /></span>
@@ -115,8 +117,11 @@ function EmptyPlan({ language, onCreatePlan, canCreate, createBlocker, critic, o
       <p className="mt-1.5 text-[12px] leading-relaxed text-gray-400">{t(language, 'review.empty.body')}</p>
       <div className="mt-4 flex justify-center"><Switch checked={critic} onChange={onCritic} label={t(language, 'review.criticToggle')} description={t(language, 'review.criticToggleHint')} /></div>
       <button type="button" onClick={onCreatePlan} disabled={!canCreate} title={createBlocker ?? undefined}
-        className="mx-auto mt-4 flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-4 text-[12px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-500">{t(language, 'setup.createPlan')}</button>
-      {createBlocker && <p className="mt-2 text-[11px] text-gray-500">{createBlocker}</p>}
+        className="mx-auto mt-4 flex h-10 items-center gap-1.5 rounded-xl bg-lime-300 px-4 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-500">{t(language, 'setup.createPlan')}</button>
+      {createBlocker && (onFixBlocker
+        ? <button type="button" onClick={onFixBlocker} className="mx-auto mt-2 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-violet-300 underline decoration-violet-400/40 underline-offset-2 hover:text-violet-200 hover:decoration-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <ArrowLeft size={13} aria-hidden="true" />{createBlocker}</button>
+        : <p className="mt-2 text-[11.5px] text-gray-500">{createBlocker}</p>)}
     </div>
   </div>;
 }

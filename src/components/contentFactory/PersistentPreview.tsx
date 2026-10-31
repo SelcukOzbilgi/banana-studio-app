@@ -68,30 +68,30 @@ export function PersistentPreview({ language, scenes, durationSec, clock, cover 
   const progress = durationSec > 0 ? time / durationSec : 0;
   const length = scene ? scene.end - scene.start : 2.5;
   return <figure className="flex flex-col items-center gap-2" aria-label={t(language, 'preview.title')}>
-    <div className="relative aspect-[9/16] w-full max-w-[188px] overflow-hidden rounded-xl border border-white/10 bg-black shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
+    <div className="cf-stage-box relative aspect-[9/16] overflow-hidden rounded-xl border border-white/10 bg-black shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
       {scene && <div key={scene.index} className="absolute inset-0">
         <div className={`absolute -inset-[6%] cf-placeholder ${scene.video ? '' : 'cf-kenburns'}`} style={{ '--cf-scene-duration': `${length}s` } as React.CSSProperties} />
         {cover && <div className="absolute inset-0 opacity-[0.18] mix-blend-screen" style={{ background: cover }} />}
         {scene.video && <div className="cf-flash pointer-events-none absolute inset-0 bg-white" />}
-        {scene.overlay && <div className="absolute inset-x-3 top-[20%] text-center text-[13px] font-black uppercase leading-tight tracking-tight text-white [text-shadow:0_0_2px_#000,0_2px_0_#000,0_0_10px_rgba(0,0,0,.8)]">{scene.overlay}</div>}
-        <div className="absolute inset-x-0 bottom-[30%] px-3 text-center text-[10.5px] text-gray-400">{scene.label ? scene.label[language] : t(language, 'preview.placeholder')}</div>
+        {scene.overlay && <div className="absolute inset-x-3 top-[20%] text-center text-[clamp(13px,7cqw,26px)] font-black uppercase leading-tight tracking-tight text-white [text-shadow:0_0_2px_#000,0_2px_0_#000,0_0_10px_rgba(0,0,0,.8)]">{scene.overlay}</div>}
+        <div className="absolute inset-x-0 bottom-[30%] px-3 text-center text-[12px] text-gray-400">{scene.label ? scene.label[language] : t(language, 'preview.placeholder')}</div>
       </div>}
       <div className="absolute left-2 top-2 flex items-center gap-1">
-        <span className="rounded-md bg-black/55 px-1.5 py-px text-[9.5px] text-white">{t(language, 'preview.scene', { n: String((scene?.index ?? 0) + 1).padStart(2, '0') })}</span>
+        <span className="rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] text-white">{t(language, 'preview.scene', { n: String((scene?.index ?? 0) + 1).padStart(2, '0') })}</span>
         {scene && <Badge tone={scene.video ? 'video' : 'still'}>{t(language, scene.video ? 'preview.video' : 'preview.still')}</Badge>}
       </div>
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pb-2 pt-6 text-[9.5px] text-white">
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2.5 pb-2.5 pt-8 text-[11.5px] text-white">
         <div className="flex items-center justify-between">
           <button type="button" onClick={() => clock.setPlaying(!playing)} aria-label={t(language, playing ? 'preview.pause' : 'preview.play')}
-            className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60">
-            {playing ? <Pause size={10} /> : <Play size={10} />}<span className="tabular-nums">{formatSeconds(language, Math.floor(time * 10) / 10)}</span>
+            className="flex items-center gap-1.5 rounded px-1.5 py-1 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60">
+            {playing ? <Pause size={14} /> : <Play size={14} />}<span className="tabular-nums">{formatSeconds(language, Math.floor(time * 10) / 10)}</span>
           </button>
           <span className="tabular-nums text-gray-300">{formatSeconds(language, durationSec)}</span>
         </div>
         <div className="mt-1 h-[3px] overflow-hidden rounded bg-white/25"><div className="h-full w-full origin-left bg-white" style={{ transform: `scaleX(${progress})` }} /></div>
       </div>
     </div>
-    <figcaption className="max-w-[200px] text-center text-[10px] leading-snug text-gray-500">{t(language, 'preview.placeholder')}</figcaption>
+    <figcaption className="max-w-[320px] text-center text-[11px] leading-snug text-gray-500">{t(language, 'preview.placeholder')}</figcaption>
   </figure>;
 }
 
@@ -101,12 +101,12 @@ interface StripProps { language: FactoryLanguage; scenes: readonly PreviewScene[
 export function SceneStrip({ language, scenes, durationSec, clock }: StripProps) {
   const [time] = useClock(clock);
   const active = sceneIndexAt(scenes, time);
-  return <div role="group" aria-label={t(language, 'preview.strip')} className="flex h-full min-w-0 items-stretch gap-[3px]">
+  return <div role="group" aria-label={t(language, 'preview.strip')} className="flex h-full min-w-0 items-stretch gap-1">
     {scenes.map(scene => <button key={scene.index} type="button" onClick={() => clock.seek(scene.start)}
       title={`${t(language, 'preview.scene', { n: scene.index + 1 })} · ${formatSeconds(language, scene.end - scene.start)}${scene.label ? ` · ${scene.label[language]}` : ''}`}
       style={{ flexGrow: Math.max(0.1, (scene.end - scene.start) / Math.max(durationSec, 1)), flexBasis: 0 }}
-      className={`cf-placeholder cf-motion-safe relative min-w-[14px] rounded-[4px] transition-[outline-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 ${scene.video ? 'shadow-[inset_0_0_0_1px_#67e8f9]' : ''} ${scene.index === active ? 'outline outline-2 outline-offset-1 outline-lime-300' : 'outline-none'}`}>
-      <span className="absolute bottom-0.5 left-1 text-[9px] font-semibold tabular-nums text-gray-500">{String(scene.index + 1).padStart(2, '0')}</span>
+      className={`cf-placeholder cf-motion-safe relative min-w-[18px] rounded-[5px] transition-[outline-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60 ${scene.video ? 'shadow-[inset_0_0_0_1px_#67e8f9]' : ''} ${scene.index === active ? 'outline outline-2 outline-offset-1 outline-lime-300' : 'outline-none'}`}>
+      <span className="absolute bottom-1 left-1.5 text-[11px] font-semibold tabular-nums text-gray-500">{String(scene.index + 1).padStart(2, '0')}</span>
     </button>)}
   </div>;
 }

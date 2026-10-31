@@ -65,6 +65,32 @@
 
 .cf-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .12) transparent; }
 
+/* Panel scale (owner feedback: everything was too small on a large Mac window).
+   Every size inside the panel is px-based, so one scoped transform scales the
+   whole panel and nothing outside it. transform (not zoom) keeps
+   getBoundingClientRect in visual pixels in WebKit too, so portal menus such as
+   the model badge still open next to their trigger. */
+.cf-scale-root { --cf-scale: 1; }
+@media (min-width: 1024px) { .cf-scale-root { --cf-scale: 1.12; } }
+@media (min-width: 1280px) and (min-height: 760px) { .cf-scale-root { --cf-scale: 1.18; } }
+@media (min-width: 1600px) and (min-height: 980px) { .cf-scale-root { --cf-scale: 1.3; } }
+@media (min-width: 2300px) and (min-height: 1350px) { .cf-scale-root { --cf-scale: 1.4; } }
+.cf-scale {
+  position: absolute; left: 0; top: 0;
+  width: calc(100% / var(--cf-scale)); height: calc(100% / var(--cf-scale));
+  transform: scale(var(--cf-scale)); transform-origin: 0 0;
+}
+/* Right column width in panel units; the 9:16 preview takes ~62% of the panel height. */
+.cf-scale-root { --cf-aside: 340px; }
+@media (min-width: 1600px) and (min-height: 980px) { .cf-scale-root { --cf-aside: 380px; } }
+.cf-stage-box {
+  width: min(100%, calc((100vh - var(--cf-top, 53px)) / var(--cf-scale) * 0.62 * 9 / 16));
+  margin-inline: auto; container-type: inline-size;
+}
+@media (max-width: 1023px) {
+  .cf-stage-box { width: min(100%, calc((100vh - var(--cf-top, 53px)) / var(--cf-scale) * 0.5 * 9 / 16)); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cf-overlay, .cf-step-in, .cf-drop, .cf-pop, .cf-saved, .cf-spin, .cf-pulse, .cf-link-fill,
   .cf-kenburns, .cf-flash, .cf-added, .cf-bump, .cf-shimmer::after, .cf-beat::after, .cf-launcher::after { animation: none !important; }
