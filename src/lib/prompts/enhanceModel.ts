@@ -21,7 +21,8 @@ export const ENHANCE_MODEL_OPTIONS: readonly EnhanceModelOption[] = [
 export const DEFAULT_ENHANCE_MODEL: TextModelId = 'anthropic/claude-opus-5.5';
 
 /** Places with their own Enhance button; each one remembers its own choice. */
-export const ENHANCE_MODEL_SLOTS = ['composer', 'galleryEditor'] as const;
+/** `contentFactory` covers the Content Factory text jobs (topic and scene Enhance, plan, critic). */
+export const ENHANCE_MODEL_SLOTS = ['composer', 'galleryEditor', 'contentFactory'] as const;
 export type EnhanceModelSlot = typeof ENHANCE_MODEL_SLOTS[number];
 export type EnhanceTextModels = Record<EnhanceModelSlot, TextModelId>;
 

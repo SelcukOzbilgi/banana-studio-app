@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 
-// Fork: each Enhance button (composer, gallery editor) has its own text model,
+// Fork: each Enhance place (composer, gallery editor, Content Factory) has its own text model,
 // independent of the global text model, saved in the local store and sent with
 // its pinned route. No network, keys or real models are used.
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -72,7 +72,7 @@ test.beforeEach(async () => {
 test.afterEach(() => { workspace.close?.(); fs.rmSync(workspaceDir, { recursive: true, force: true }); });
 
 test('every place defaults to Claude Opus 5.5', () => {
-  assert.deepEqual(m.getEnhanceModelState().models, { composer: CLAUDE, galleryEditor: CLAUDE });
+  assert.deepEqual(m.getEnhanceModelState().models, { composer: CLAUDE, galleryEditor: CLAUDE, contentFactory: CLAUDE });
   assert.equal(m.getEnhanceTextModel('composer'), CLAUDE);
   assert.equal(m.getEnhanceTextModel('galleryEditor'), CLAUDE);
 });
@@ -88,6 +88,16 @@ test('a choice is saved in the local store and survives a restart (fresh WebView
   assert.equal(m.getEnhanceModelState().loadError, null);
 });
 
+test('Content Factory has its own saved choice, separate from the other places', async () => {
+  assert.equal(await m.selectEnhanceTextModel('contentFactory', GEMINI), true);
+  assert.deepEqual(rpcCalls.at(-1), { name: 'save_enhance_text_model', args: { p_slot: 'contentFactory', p_model: GEMINI } });
+  assert.equal(m.getEnhanceTextModel('composer'), CLAUDE);
+  assert.equal(m.getEnhanceTextModel('galleryEditor'), CLAUDE);
+  store.clear(); await m.reloadEnhanceTextModels();
+  assert.equal(m.getEnhanceTextModel('contentFactory'), GEMINI, 'survives a fresh WebView');
+  assert.equal((await m.resolveEnhanceTextOptions('contentFactory')).providerChoice, 'gemini');
+});
+
 test('the composer and gallery editor choices are separate', async () => {
   await m.selectEnhanceTextModel('galleryEditor', GEMINI);
   assert.equal(m.getEnhanceTextModel('galleryEditor'), GEMINI);
@@ -95,7 +105,7 @@ test('the composer and gallery editor choices are separate', async () => {
   await m.selectEnhanceTextModel('composer', GEMINI);
   await m.selectEnhanceTextModel('galleryEditor', CLAUDE);
   store.clear(); await m.reloadEnhanceTextModels();
-  assert.deepEqual(m.getEnhanceModelState().models, { composer: GEMINI, galleryEditor: CLAUDE });
+  assert.deepEqual(m.getEnhanceModelState().models, { composer: GEMINI, galleryEditor: CLAUDE, contentFactory: CLAUDE });
 });
 
 test('a failed save keeps one visible state: badge and Enhance use the new model and the error is shown', async () => {
@@ -158,23 +168,23 @@ test('unsupported models and places are refused by the client and the server', a
   for (const args of [{ p_slot: 'composer', p_model: GPT }, { p_slot: 'other', p_model: GEMINI }, { p_slot: 'composer' }, {}]) {
     assert.ok(workspace.execute({ rpc: 'save_enhance_text_model', args }, false).error, JSON.stringify(args));
   }
-  assert.deepEqual(m.sanitizeEnhanceTextModels({ composer: 'nope', galleryEditor: GEMINI, extra: GEMINI }), { composer: CLAUDE, galleryEditor: GEMINI });
-  for (const value of [null, 'x', [GEMINI], 3]) assert.deepEqual(m.sanitizeEnhanceTextModels(value), { composer: CLAUDE, galleryEditor: CLAUDE });
+  assert.deepEqual(m.sanitizeEnhanceTextModels({ composer: 'nope', galleryEditor: GEMINI, extra: GEMINI }), { composer: CLAUDE, galleryEditor: GEMINI, contentFactory: CLAUDE });
+  for (const value of [null, 'x', [GEMINI], 3]) assert.deepEqual(m.sanitizeEnhanceTextModels(value), { composer: CLAUDE, galleryEditor: CLAUDE, contentFactory: CLAUDE });
 });
 
 test('the local store RPC saves per place, survives a reopen and ignores corrupt values', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-enhance-store-'));
   const local = new LocalWorkspace(dir);
   try {
-    assert.deepEqual(local.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: CLAUDE });
+    assert.deepEqual(local.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: CLAUDE, contentFactory: CLAUDE });
     const saved = local.execute({ rpc: 'save_enhance_text_model', args: { p_slot: 'galleryEditor', p_model: GEMINI } }, false);
     assert.equal(saved.error, null);
-    assert.deepEqual(saved.data, { composer: CLAUDE, galleryEditor: GEMINI });
+    assert.deepEqual(saved.data, { composer: CLAUDE, galleryEditor: GEMINI, contentFactory: CLAUDE });
     local.close?.();
     const reopened = new LocalWorkspace(dir);
-    assert.deepEqual(reopened.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: GEMINI });
+    assert.deepEqual(reopened.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: GEMINI, contentFactory: CLAUDE });
     reopened.setting('enhanceTextModels', { composer: 'bogus', galleryEditor: GEMINI });
-    assert.deepEqual(reopened.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: GEMINI });
+    assert.deepEqual(reopened.execute({ rpc: 'get_enhance_text_models' }, false).data, { composer: CLAUDE, galleryEditor: GEMINI, contentFactory: CLAUDE });
     reopened.close?.();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

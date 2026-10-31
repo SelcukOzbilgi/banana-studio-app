@@ -10,7 +10,7 @@ import { loadEnhanceTextModels, selectEnhanceTextModel, useEnhanceModelState } f
 const PROVIDER_ROUTES_EVENT = 'banana-provider-routes-changed';
 // Public assets are served from the app root, like /favicon.png and /youtube-preview/.
 const logoSrc = (path: string): string => `/${path}`;
-const SLOT_LABELS: Record<EnhanceModelSlot, string> = { composer: 'Enhance modeli', galleryEditor: 'Düzenleme Enhance modeli' };
+const SLOT_LABELS: Record<EnhanceModelSlot, string> = { composer: 'Enhance modeli', galleryEditor: 'Düzenleme Enhance modeli', contentFactory: 'Content Factory metin modeli' };
 type AvailabilityState = { status: 'loading' } | { status: 'ready'; available: ProviderAvailability } | { status: 'error'; message: string };
 
 interface EnhanceModelBadgeProps {
