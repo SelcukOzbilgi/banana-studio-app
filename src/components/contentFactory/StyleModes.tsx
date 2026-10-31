@@ -351,7 +351,7 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
   };
   const getQuote = async () => {
     setQuote(null); setUrlState({ status: 'quoting' });
-    try { setQuote(await quoteReelUrl({ url: url.trim(), lang: language, projectId })); setUrlState({ status: 'idle' }); }
+    try { setQuote(await quoteReelUrl({ url: url.trim(), lang: language, projectId, budgetCapUsd })); setUrlState({ status: 'idle' }); }
     catch (reason) { setUrlState({ status: 'error', message: requestErrorText(reason, language, t(language, 'reel.urlError')) }); }
   };
   const approve = async () => {
@@ -360,7 +360,7 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
     const controller = new AbortController(); abort.current = controller;
     setUrlState({ status: 'fetching' });
     try {
-      const result = await fetchReelUrl({ url: quote.url, lang: language, projectId, approvedCostUsd: quote.maxCostUsd }, controller.signal);
+      const result = await fetchReelUrl({ url: quote.url, lang: language, projectId, budgetCapUsd, approvedCostUsd: quote.maxCostUsd }, controller.signal);
       if (controller.signal.aborted) return;
       onPick(result.style);
       setQuote(null);
@@ -375,7 +375,8 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
   const linkOk = REEL_LINK.test(url.trim());
   const apifyMissing = status ? !status.apify.configured : false;
   const urlReason = !linkOk ? t(language, 'reel.needsUrl') : apifyMissing ? t(language, 'reel.apifyMissing') : null;
-  const overBudget = !!quote && budgetCapUsd !== null && quote.maxCostUsd > budgetCapUsd;
+  // The server counts what the episode already spent or approved; locally only this call is known.
+  const overBudget = !!quote && (quote.overBudget ?? (budgetCapUsd !== null && quote.maxCostUsd > budgetCapUsd));
 
   return <div className="flex flex-col gap-3">
     <div className="flex flex-wrap gap-1.5"><Badge tone="warn">{t(language, 'reel.badgeRecipe')}</Badge><CostBadge language={language} status={status} /></div>

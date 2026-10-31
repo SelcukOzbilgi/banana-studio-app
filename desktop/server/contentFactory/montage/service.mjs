@@ -58,6 +58,7 @@ export const MONTAGE_MESSAGES = Object.freeze({
   open_failed: { tr: 'Uygulama açılamadı.', en: 'The app could not be opened.' },
   critic_running: { tr: 'Eleştirmen zaten çalışıyor.', en: 'The critic is already running.' },
   critic_unavailable: { tr: 'Bu eleştirmen şu an kullanılamıyor.', en: 'This critic is not available right now.' },
+  over_budget: { tr: 'Bu Gemini eleştirisi bölümün bütçe tavanını aşar; tavanı yükselt ya da ücretsiz Claude eleştirmenini kullan.', en: 'This Gemini critique would exceed the episode budget cap; raise the cap or use the free Claude critic.' },
   confirm_cost: { tr: 'Gemini çağrısı ücretli; önce tahmini tutarı onayla.', en: 'The Gemini call is paid; confirm the estimate first.' },
   not_final: { tr: 'Galeriye yalnız son render kaydedilir.', en: 'Only a final render is saved to the gallery.' },
   no_render: { tr: 'Render bulunamadı.', en: 'Render not found.' },
@@ -370,6 +371,9 @@ export function createMontageService({
       // Paid: only the exact estimate the panel showed (and the user confirmed) starts it.
       const estimate = estimateGeminiCritiqueUsd(CRITIC_SYSTEM.length + describeMontage(project.planState.plan, built, 'tr').length);
       if (!Number.isFinite(confirmUsd) || Math.abs(confirmUsd - estimate) > 1e-9) throw new MontageError('confirm_cost', 409, { estimateUsd: estimate });
+      // The episode cap counts what production already spent or approved.
+      const money = budgetView(normalizeProduction(project.production), getBudgetCapUsd(project));
+      if (money.capUsd != null && money.committedUsd + money.pendingUsd + estimate > money.capUsd + 1e-9) throw new MontageError('over_budget', 402, { estimateUsd: estimate, capUsd: money.capUsd });
     }
     const job = { state: 'running', provider, startedAt: clock.now(), abort: new AbortController(), error: null };
     critiques.set(project.id, job);

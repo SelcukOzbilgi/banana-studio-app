@@ -17,6 +17,8 @@ import { analyseReels, MAX_REEL_FILES, ReelError } from './reelFile.mjs';
 import { REEL_ACTORS, normalizeReelItem, parseReelUrl, reelQuote, styleFromReelMetadata } from './reelUrl.mjs';
 import { listStyles } from './store.mjs';
 import { locateTool } from '../hyperframes/tools.mjs';
+import { budgetView, normalizeProduction } from '../generate/model.mjs';
+import { getBudgetCapUsd } from '../../../../src/lib/contentFactory/budget.ts';
 
 /** Rough Gemini price of one style call (a few thousand tokens, frames included), shown before a paid run. */
 export const GEMINI_STYLE_ESTIMATE_USD = 0.01;
@@ -101,7 +103,11 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
       await logUsage(user, provider, `Content Factory · style suggest: ${String(req.body?.topic ?? '').slice(0, 200)}`);
       log(`[content-factory] style-suggest status=done provider=${provider} count=${result.styles.length}`);
       return res.status(200).json({ result });
-    } catch (error) { return failAi(res, error, lang, 'style-suggest'); }
+    } catch (error) {
+      // Stopped mid-call: Gemini still bills what it processed, so the usage row is written anyway.
+      if (provider === 'gemini' && call.signal.aborted) await logUsage(user, provider, `Content Factory · style suggest (stopped): ${String(req.body?.topic ?? '').slice(0, 200)}`).catch(() => undefined);
+      return failAi(res, error, lang, 'style-suggest');
+    }
     finally { call.done(); }
   }
 
@@ -133,13 +139,18 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     // The uploads are only inputs: they are removed whatever happens, so no reel media stays on disk.
     if (!paidGate(req, res, provider, lang)) { dropUploads(files); return; }
     const call = closable(res);
+    let sent = false;
     try {
       const measured = await analyse({ files: files.map(entry => entry.file), signal: call.signal });
+      sent = true;
       const result = await styleFromEvidence({ ...measured, provider, lang, signal: call.signal }, buildRunners(req));
       await logUsage(user, provider, `Content Factory · style from reel file (${files.length} file${files.length > 1 ? 's' : ''}, ${measured.images.length} frames)`);
       log(`[content-factory] style-reel status=done provider=${provider} frames=${measured.images.length} scenes=${measured.evidence.sceneCount}`);
       return res.status(200).json({ result: { ...result, evidence: measured.evidence } });
-    } catch (error) { return failAi(res, error, lang, 'style-reel'); }
+    } catch (error) {
+      if (provider === 'gemini' && sent && call.signal.aborted) await logUsage(user, provider, `Content Factory · style from reel file (stopped, ${files.length} file${files.length > 1 ? 's' : ''})`).catch(() => undefined);
+      return failAi(res, error, lang, 'style-reel');
+    }
     finally { call.done(); dropUploads(files); }
   }
 
@@ -154,24 +165,42 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     const quote = reelQuote(parsed);
     const token = apifyToken();
     if (!token) return res.status(409).json(body('apify_missing', lang, { quote }));
-    let cap = null;
+    // The cap counts what the episode already spent or approved (production core), not this call alone.
+    // An unsaved draft has no record yet: its cap comes from the setup fields the panel shows.
+    let cap = null, committedUsd = 0;
     if (req.body?.projectId != null) {
       let project;
       try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json(body('invalid_id', lang)); }
-      cap = project?.budgetCapUsd ?? null;
+      if (project) {
+        cap = getBudgetCapUsd(project);
+        const money = budgetView(normalizeProduction(project.production), cap);
+        committedUsd = money.committedUsd + money.pendingUsd;
+      }
+    } else {
+      const draftCap = Number(req.body?.budgetCapUsd);
+      cap = req.body?.budgetCapUsd != null && Number.isFinite(draftCap) && draftCap > 0 ? draftCap : null;
     }
-    const overBudget = cap !== null && quote.maxCostUsd > cap;
+    const overBudget = cap !== null && committedUsd + quote.maxCostUsd > cap + 1e-9;
     // Step 1: the quote only. Nothing is sent to Apify until the user approves this amount.
-    if (req.body?.approvedCostUsd === undefined) return res.status(200).json({ quote: { ...quote, budgetCapUsd: cap, overBudget } });
+    if (req.body?.approvedCostUsd === undefined) return res.status(200).json({ quote: { ...quote, budgetCapUsd: cap, committedUsd: Math.round(committedUsd * 10000) / 10000, overBudget } });
     if (overBudget) return res.status(402).json(body('over_budget', lang, { quote }));
     if (req.body.approvedCostUsd !== quote.maxCostUsd) return res.status(409).json(body('approval_mismatch', lang, { quote }));
     const actor = REEL_ACTORS[parsed.platform];
     const call = closable(res);
+    // Logged at the approved cap whenever the run may have started (Apify keeps running and bills after an abort).
+    const logRun = async () => {
+      try {
+        await workspace.client(true).from('usage_logs').insert({ user_id: user.id, action: 'enhance', model: `apify/${actor.actor.replace('~', '/')}`, prompt: `Content Factory · reel metadata: ${parsed.url}`.slice(0, 500), image_count: 0, estimated_cost: actor.maxChargeUsd });
+      } catch { /* usage logging never fails a finished call */ }
+    };
     let items;
     try {
       items = await runApify({ actor: actor.actor, token, input: actor.input(parsed.url), maxItems: 1, maxChargeUsd: actor.maxChargeUsd, subject: 'reel metadata', signal: call.signal });
     } catch (error) {
       call.done();
+      // A 4xx from Apify is a refusal before the run (bad token, bad input): nothing billed.
+      const refused = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+      if (!refused) await logRun();
       if (res.writableEnded || res.destroyed) return;
       // ApifyError messages never contain the token (it is only in a header).
       const detail = typeof error?.message === 'string' ? error.message.slice(0, 200) : '';
@@ -180,9 +209,7 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     }
     call.done();
     // The run was sent: log it at the approved cap whatever came back.
-    try {
-      await workspace.client(true).from('usage_logs').insert({ user_id: user.id, action: 'enhance', model: `apify/${actor.actor.replace('~', '/')}`, prompt: `Content Factory · reel metadata: ${parsed.url}`.slice(0, 500), image_count: 0, estimated_cost: actor.maxChargeUsd });
-    } catch { /* usage logging never fails a finished call */ }
+    await logRun();
     const meta = normalizeReelItem(parsed.platform, Array.isArray(items) ? items[0] : null);
     if (!meta) return res.status(404).json(body('not_found', lang));
     const style = styleFromReelMetadata(meta, { url: parsed.url, lang });

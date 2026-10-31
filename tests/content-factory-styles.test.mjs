@@ -359,7 +359,7 @@ test('reel url route: quote first (no Apify call), then the approved run; the co
   const url = 'https://www.instagram.com/reel/AbC_123/';
   const quote = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'tr', projectId: project.id });
   assert.equal(quote.statusCode, 200);
-  assert.deepEqual(quote.body.quote, { platform: 'instagram', url, actor: 'apify~instagram-scraper', maxCostUsd: 0.05, budgetCapUsd: 10, overBudget: false });
+  assert.deepEqual(quote.body.quote, { platform: 'instagram', url, actor: 'apify~instagram-scraper', maxCostUsd: 0.05, budgetCapUsd: 10, committedUsd: 0, overBudget: false });
   assert.equal(runs.length, 0, 'a quote never calls Apify');
   const mismatch = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'tr', approvedCostUsd: 0.01 });
   assert.equal(mismatch.statusCode, 409);
@@ -378,6 +378,37 @@ test('reel url route: quote first (no Apify call), then the approved run; the co
   assert.equal(logs[0].estimated_cost, 0.05);
   assert.equal(logs[0].model, 'apify/apify/instagram-scraper');
   assert.ok(!JSON.stringify(done.body).includes('apify-test-token'));
+});
+
+test('reel url route: the cap counts money the episode already committed, and a draft cap from the panel', async () => {
+  const runs = [];
+  const api = setup({ apify: { token: () => 't', run: async () => { runs.push(1); return [igItem]; } } });
+  const project = ok('create_content_factory_project', { p_draft: { topic: 'x', budgetCapUsd: 10 } });
+  // $9.98 already spent on stills: a $0.05 lookup would cross the $10 cap.
+  const production = { version: 1, revision: 1, items: { 'still:s1': { id: 'still:s1', kind: 'still', ref: 's1', locked: false, selected: 1,
+    attempts: [{ n: 1, status: 'done', estimateUsd: 9.98, actualUsd: 9.98, charged: true, submittedAt: 1 }] } }, approvals: [] };
+  store.put('content_factory_projects', project.id, { ...store.get('content_factory_projects', project.id), production });
+  const url = 'https://www.instagram.com/reel/AbC_123/';
+  const quote = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'en', projectId: project.id });
+  assert.equal(quote.body.quote.overBudget, true);
+  assert.equal(quote.body.quote.committedUsd, 9.98);
+  const refused = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'en', projectId: project.id, approvedCostUsd: 0.05 });
+  assert.equal(refused.statusCode, 402);
+  // An unsaved draft sends the cap shown in setup.
+  const draft = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'en', projectId: null, budgetCapUsd: 0.01, approvedCostUsd: 0.05 });
+  assert.equal(draft.statusCode, 402);
+  assert.equal(runs.length, 0, 'nothing was sent to Apify');
+});
+
+test('reel url route: a lookup aborted after it was sent is still logged; a 4xx refusal is not', async () => {
+  const aborting = setup({ apify: { token: () => 't', run: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } } });
+  const url = 'https://www.instagram.com/reel/AbC_123/';
+  await call(aborting['content-factory-style-reel-url'], 'POST', { url, lang: 'en', approvedCostUsd: 0.05 });
+  assert.equal(usageRows().length, 1, 'Apify keeps running after an abort, so the run is logged');
+  const refusing = setup({ apify: { token: () => 't', run: async () => { throw Object.assign(new Error('bad token'), { status: 401 }); } } });
+  const res = await call(refusing['content-factory-style-reel-url'], 'POST', { url, lang: 'en', approvedCostUsd: 0.05 });
+  assert.equal(res.statusCode, 401);
+  assert.equal(usageRows().length, 1, 'a refused run is not logged');
 });
 
 test('reel url route: no token, a bad link and an empty result are refused without spending', async () => {

@@ -325,6 +325,12 @@ test('critic: Claude runs on the button, Gemini only with the shown estimate; us
   assert.equal(logs.find(l => /claude/.test(l.model)).estimated_cost, 0);
   const paid = logs.find(l => /gemini/.test(l.model)).estimated_cost;
   assert.ok(paid > 0 && paid < estimate);
+  // A cap the episode's spend already fills: the paid critique is refused before any call.
+  store.put(PROJECTS, id, { ...store.get(PROJECTS, id), budgetCapUsd: 0.01 });
+  answer = await call(svc, 'POST', { action: 'critique', projectId: id, provider: 'gemini', confirmUsd: estimate });
+  assert.equal(answer.status, 402);
+  assert.equal(answer.body.code, 'over_budget');
+  assert.equal(calls.length, 2, 'no Gemini call over the cap');
   assert.equal(estimateGeminiCritiqueUsd(4000, Date.UTC(2026, 9, 31)), 0.02);
   assert.equal(parseCritique('not json', SCENES), null);
 });

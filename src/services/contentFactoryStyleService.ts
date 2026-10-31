@@ -18,7 +18,7 @@ export interface StyleStatus {
   maxReelFiles: number;
 }
 
-export interface ReelQuote { platform: 'instagram' | 'tiktok' | 'youtube'; url: string; actor: string; maxCostUsd: number; budgetCapUsd?: number | null; overBudget?: boolean }
+export interface ReelQuote { platform: 'instagram' | 'tiktok' | 'youtube'; url: string; actor: string; maxCostUsd: number; budgetCapUsd?: number | null; committedUsd?: number; overBudget?: boolean }
 export interface ReelMetadata {
   platform: ReelQuote['platform']; author: string; caption: string; hashtags: string[]; durationSec: number | null;
   music: { title: string; artist: string; original: boolean } | null;
@@ -63,9 +63,9 @@ export async function extractStyleFromFiles(input: { files: File[]; lang: Factor
 }
 
 /** Without `approvedCostUsd` the server only quotes; with it (equal to the quote) it runs the paid Apify lookup. */
-export const quoteReelUrl = (input: { url: string; lang: FactoryLanguage; projectId: string | null }) =>
+export const quoteReelUrl = (input: { url: string; lang: FactoryLanguage; projectId: string | null; budgetCapUsd?: number | null }) =>
   send<{ quote: ReelQuote }>('/api/content-factory-style-reel-url', { method: 'POST', body: input }).then(data => data.quote);
-export const fetchReelUrl = (input: { url: string; lang: FactoryLanguage; projectId: string | null; approvedCostUsd: number }, signal?: AbortSignal) =>
+export const fetchReelUrl = (input: { url: string; lang: FactoryLanguage; projectId: string | null; budgetCapUsd?: number | null; approvedCostUsd: number }, signal?: AbortSignal) =>
   send<{ result: { style: CustomStyle; metadata: ReelMetadata; quote: ReelQuote } }>('/api/content-factory-style-reel-url', { method: 'POST', body: input, signal }).then(data => data.result);
 
 const KNOWN_CODES = new Set<FactoryErrorCode>(['CF_CONFLICT', 'CF_NOT_FOUND', 'CF_INVALID', 'CF_LIMIT']);
