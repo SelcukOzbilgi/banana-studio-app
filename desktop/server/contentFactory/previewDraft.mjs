@@ -19,6 +19,7 @@ import { planToTimeline } from './planTimeline.mjs';
 export const PLACEHOLDER_SIZE = Object.freeze({ '9:16': [270, 480], '16:9': [480, 270], '1:1': [360, 360], '4:5': [360, 450] });
 const PALETTE = ['#2fe6d8', '#ff7a1a', '#b48cff', '#ffd23f', '#ff4d6d', '#4dabf7'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const STILL_EXT = /\.(png|jpe?g|webp)$/i;
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
@@ -74,7 +75,7 @@ const safeName = value => String(value).replace(/[^A-Za-z0-9_-]/g, '_').slice(0,
  *   runtimeScriptPath: string|null, previews: { register(runId: string, dir: string): string }, fs?: typeof fs }} options
  * @returns {{ url: string, runId: string, durationSec: number, sceneCount: number, warnings: object[], cues: object[] }}
  */
-export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previews, fs: fsImpl = fs }) {
+export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previews, stills = {}, fs: fsImpl = fs }) {
   const plan = project?.planState?.plan;
   if (!plan || !Array.isArray(plan.scenes) || !plan.scenes.length) throw Object.assign(new Error('No plan to preview.'), { code: 'no_plan' });
   if (!runtimeScriptPath || !fsImpl.existsSync(runtimeScriptPath)) throw Object.assign(new Error('The HyperFrames runtime is not installed.'), { code: 'runtime_missing' });
@@ -85,16 +86,21 @@ export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previ
   fsImpl.mkdirSync(framesDir, { recursive: true });
   const [width, height] = PLACEHOLDER_SIZE[plan.aspectRatio] ?? PLACEHOLDER_SIZE['9:16'];
   const media = {};
+  let realCount = 0;
   plan.scenes.forEach((scene, i) => {
     const key = typeof scene?.id === 'string' ? scene.id : `s${i + 1}`;
-    const file = path.join(framesDir, `${String(i + 1).padStart(2, '0')}.png`);
-    fsImpl.writeFileSync(file, gradientPng({ width, height, ...placeholderColors(plan, scene ?? {}, i) }));
+    // A generated still (production core) replaces the placeholder; it is copied in, so the frame folder stays the only asset root.
+    const real = typeof stills[key] === 'string' && STILL_EXT.test(stills[key]) && fsImpl.existsSync(stills[key]) ? stills[key] : null;
+    const file = path.join(framesDir, `${String(i + 1).padStart(2, '0')}${real ? path.extname(real).toLowerCase() : '.png'}`);
+    if (real) fsImpl.copyFileSync(real, file);
+    else fsImpl.writeFileSync(file, gradientPng({ width, height, ...placeholderColors(plan, scene ?? {}, i) }));
     media[key] = { still: file };
+    if (real) realCount += 1;
   });
   const { timeline, warnings, cues } = planToTimeline(plan, { media, beatLabels: true });
   const composed = composeProject(timeline, { root, projectDir: path.join(base, 'draft'), assetRoots: [framesDir], runtimeScriptPath, title: plan.episode?.title || 'Content Factory', fs: fsImpl });
   const runId = `draft-${safeName(project.id)}`.slice(0, 64);
   const url = previews.register(runId, composed.projectDir);
   // Placeholders stand in for every image, so "no image yet" is expected here, not a warning.
-  return { url, runId, durationSec: composed.timeline.durationSec, sceneCount: composed.timeline.scenes.length, warnings: warnings.filter(w => w.code !== 'no_media' && w.code !== 'video_as_still'), cues };
+  return { url, runId, stillCount: realCount, durationSec: composed.timeline.durationSec, sceneCount: composed.timeline.scenes.length, warnings: warnings.filter(w => w.code !== 'no_media' && w.code !== 'video_as_still'), cues };
 }
