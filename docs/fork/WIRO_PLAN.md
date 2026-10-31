@@ -134,7 +134,7 @@ BANANA_NODE_RUNTIME="$PWD/.build/node-runtime/bin/node" node scripts/package-mac
 node scripts/test-local-generation.mjs '.build/staging/Banana Studio.app'
 open '.build/staging/Banana Studio.app'
 ```
-Packager temiz bir git commit ister.
+Packager temiz çalışma ağacı istemez; yalnız `git rev-parse HEAD`'i `sourceCommit` olarak yazar (commit'lenmemiş değişiklikler de pakete girer). Swift'i kendisi derlemez (`--show-bin-path` ile önceki `swift build -c release` çıktısını kopyalar), bu yüzden sıra: `npm run build` → `npm run build:desktop` → `swift build … -c release` → `package-macos.mjs --development`. `--development` ad-hoc imzalar (`codesign --sign -`), Developer ID ya da notarize gerekmez. Ayrı bir git worktree'de runtime yeniden indirilmeyebilir: `BANANA_NODE_RUNTIME` ana checkout'taki `.build/node-runtime/bin/node`'u gösterebilir.
 
 ## Riskler
 
