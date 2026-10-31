@@ -101,11 +101,11 @@ test('episode labels and summaries', () => {
   assert.ok(summary.topicPreview.endsWith('…'));
 });
 
-test('step rail: setup is current; later steps are not built yet', () => {
+test('step rail: setup is current; setup and plan are built', () => {
   const views = stepViews(null, 'plan');
   assert.deepEqual(views.map(v => v.progress), ['current', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
   assert.equal(views.find(v => v.selected).id, 'plan');
-  assert.deepEqual([...IMPLEMENTED_STEPS], ['setup']);
+  assert.deepEqual([...IMPLEMENTED_STEPS], ['setup', 'plan']);
   assert.deepEqual(stepViews('video', 'setup').map(v => v.progress), ['done', 'done', 'done', 'current', 'todo', 'todo', 'todo']);
   assert.equal(nextStep('setup', -1), 'setup');
   assert.equal(nextStep('montage', 1), 'done');
@@ -132,6 +132,10 @@ test('keyboard scope: Escape closes, ⌘S saves, everything else is contained; f
     assert.equal(factoryKeyAction(key, 'background'), 'contain', JSON.stringify(key));
   assert.equal(factoryKeyAction({ key: 'Escape' }, 'foreign'), 'pass');
   assert.equal(factoryKeyAction({ key: 'z', metaKey: true }, 'foreign'), 'pass');
+  // Inside the panel ⌘⇧E is the factory's own topic Enhance; on the background it stays contained.
+  assert.equal(factoryKeyAction({ key: 'E', metaKey: true, shiftKey: true }, 'panel-text'), 'enhance');
+  assert.equal(factoryKeyAction({ key: 'e', ctrlKey: true, shiftKey: true }, 'panel'), 'enhance');
+  assert.equal(factoryKeyAction({ key: 'e', metaKey: true, shiftKey: true, repeat: true }, 'panel'), 'contain');
 });
 
 test('preview scenes follow the format, stretch to the length, and hide raw placeholders', () => {

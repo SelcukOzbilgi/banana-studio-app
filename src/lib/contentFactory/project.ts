@@ -3,6 +3,7 @@
  * uses the same rules, so both sides agree on what a valid draft is.
  * Pure module (erasable TypeScript only): Node imports it without a build step. */
 import { DEFAULT_FORMAT_ID, findFormat, isFormatId } from './formats.ts';
+import type { PlanState } from './planReview.ts';
 
 export const PROJECT_SCHEMA_VERSION = 1;
 export const STYLE_MODES = ['preset', 'custom', 'suggest', 'reel', 'free'] as const;
@@ -46,6 +47,8 @@ export interface FactoryProject extends DraftFields {
   updatedAt: number;
   /** Bumped on every write; an update must name the revision it was based on. */
   revision: number;
+  /** Written by the plan endpoints only (desktop/server/contentFactory/planStore.mjs); never by a draft patch. */
+  planState?: PlanState | null;
 }
 
 export interface ProjectSummary {

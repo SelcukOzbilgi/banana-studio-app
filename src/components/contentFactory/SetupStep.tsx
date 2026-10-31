@@ -1,10 +1,12 @@
 import React, { useId } from 'react';
-import { ArrowRight, Lock, Sparkles, Unlock, Wand2 } from 'lucide-react';
+import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
 import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type StyleMode } from '../../lib/contentFactory/project';
 import { formatSeconds, t } from '../../lib/contentFactory/i18n';
 import { Badge, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
+import { markAddedWords } from '../../lib/contentFactory/planReview';
+import type { TopicEnhanceController } from './usePlanFlow';
 
 interface SetupStepProps {
   language: FactoryLanguage;
@@ -12,11 +14,12 @@ interface SetupStepProps {
   onChange: (patch: DraftPatch) => void;
   showIssues: boolean;
   topicRef?: React.Ref<HTMLTextAreaElement>;
+  enhance: TopicEnhanceController;
 }
 
 /** Fork: step 1 of Content Factory (10 §2.2): the style explains itself, then
  * topic, length, budget, who writes the plan, critic and payment mode. */
-export function SetupStep({ language, fields, onChange, showIssues, topicRef }: SetupStepProps) {
+export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance }: SetupStepProps) {
   const id = useId();
   const format = findFormat(fields.formatId) ?? null;
   const shownFormat = format ?? BOGAZ_DUELLOSU;
@@ -75,16 +78,22 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef }: 
           placeholder={t(language, 'setup.topicPlaceholder', { example: shownFormat.exampleTopic[language] })}
           className="cf-scroll w-full resize-y border-none bg-transparent text-[14px] leading-relaxed text-white outline-none placeholder:text-gray-600" />
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <button type="button" aria-disabled="true" title={t(language, 'setup.enhanceSoon')} onClick={event => event.preventDefault()}
-            className="cf-shimmer flex cursor-not-allowed items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300/80">
-            <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[9.5px] text-gray-400">⌘⇧E</kbd>
-          </button>
+          {enhance.status === 'running'
+            ? <button type="button" onClick={enhance.stop} className="flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-200">
+              <Loader2 size={12} className="cf-spin" />{t(language, 'enhance.running')}<span className="text-gray-400">· {t(language, 'enhance.stop')}</span>
+            </button>
+            : <button type="button" onClick={() => void enhance.run()} disabled={!fields.topic.trim()} title={t(language, 'enhance.hint')}
+              className="cf-shimmer flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:cursor-not-allowed disabled:opacity-50">
+              <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[9.5px] text-gray-400">⌘⇧E</kbd>
+            </button>}
           <EnhanceModelBadge slot="contentFactory" />
-          <span className="text-[10.5px] text-gray-600">{t(language, 'setup.enhanceSoon')}</span>
+          {enhance.undoTopic !== null && <button type="button" onClick={enhance.undo} className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10.5px] text-gray-300 hover:bg-white/[0.05]"><Undo2 size={11} />{t(language, 'enhance.undo')}</button>}
           <span className="ml-auto text-[10px] tabular-nums text-gray-600">{t(language, 'setup.chars', { count: fields.topic.length, max: LIMITS.topic })}</span>
         </div>
       </div>
       {topicMissing && <p id={`${id}-topic-error`} role="alert" className="mt-1.5 text-[11px] text-amber-300">{t(language, 'setup.topicEmpty')}</p>}
+      {enhance.error && <p role="alert" className="mt-1.5 text-[11px] text-amber-300">{enhance.error}</p>}
+      {enhance.result && <EnhanceSuggestion language={language} topic={fields.topic} enhance={enhance} />}
     </section>
 
     <section className="grid gap-4 sm:grid-cols-2">
@@ -174,6 +183,37 @@ function StyleCard({ language, format, onTopic }: { language: FactoryLanguage; f
         {format.otherTopics.map(topic => <button key={topic.tr} type="button" onClick={() => onTopic(topic[language])}
           className={`${CHIP_CLASS} border-dashed border-violet-400/35 text-violet-300 hover:bg-violet-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50`}>{topic[language]}</button>)}
       </div>
+    </div>
+  </div>;
+}
+
+/** Enhance answer: the suggested topic with added words marked, hook chips and risk chips (10 §2.2). */
+function EnhanceSuggestion({ language, topic, enhance }: { language: FactoryLanguage; topic: string; enhance: TopicEnhanceController }) {
+  const result = enhance.result!;
+  return <div className="cf-drop mt-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.05] p-3" role="region" aria-label={t(language, 'enhance.title')}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2 text-[11.5px] font-semibold text-emerald-200"><Sparkles size={13} />{t(language, 'enhance.title')}
+        <span className="text-[10px] font-normal text-gray-500">{t(language, 'enhance.via', { provider: t(language, result.provider === 'gemini' ? 'provider.gemini' : 'provider.claude') })}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" onClick={enhance.reject} className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-gray-300 hover:bg-white/[0.05]"><X size={12} />{t(language, 'enhance.reject')}</button>
+        <button type="button" onClick={enhance.accept} className="flex items-center gap-1 rounded-lg bg-emerald-500/80 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"><Check size={12} />{t(language, 'enhance.accept')}</button>
+      </div>
+    </div>
+    <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-gray-100">
+      {markAddedWords(topic, result.improvedTopic).map((part, index) => part.added ? <mark key={index} className="cf-added text-inherit">{part.text}</mark> : <React.Fragment key={index}>{part.text}</React.Fragment>)}
+    </p>
+    {result.angle && <p className="mt-1.5 text-[11px] text-gray-400"><span className="text-gray-500">{t(language, 'enhance.angle')}:</span> {result.angle}</p>}
+    <div className={`${LABEL_CLASS} mt-2.5`} title={t(language, 'enhance.hookHint')}>{t(language, 'enhance.hooks')}</div>
+    <div className="flex flex-wrap gap-1.5">
+      {result.hookOptions.map(hook => <button key={hook} type="button" onClick={() => enhance.pickHook(hook)} title={t(language, 'enhance.hookHint')}
+        className={`${CHIP_CLASS} border-lime-300/30 bg-lime-300/[0.06] font-semibold text-lime-200 hover:bg-lime-300/15`}>{hook}</button>)}
+    </div>
+    <div className={`${LABEL_CLASS} mt-2.5`}>{t(language, 'enhance.risks')}</div>
+    <div className="flex flex-wrap gap-1.5">
+      {result.risks.length
+        ? result.risks.map(risk => <span key={risk} className={`${CHIP_CLASS} border-amber-400/30 bg-amber-500/[0.08] text-amber-200`}>{risk}</span>)
+        : <span className={`${CHIP_CLASS} border-emerald-400/30 bg-emerald-500/[0.08] text-emerald-200`}>{t(language, 'enhance.noRisk')}</span>}
     </div>
   </div>;
 }

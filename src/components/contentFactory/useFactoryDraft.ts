@@ -3,6 +3,7 @@ import {
   applyDraftPatch, defaultDraftFields, diffDraft, draftIssues, pickDraftFields, rebaseDraft,
   type DraftFields, type DraftPatch, type FactoryProject,
 } from '../../lib/contentFactory/project';
+import type { PlanState } from '../../lib/contentFactory/planReview';
 import {
   createFactoryProject, deleteFactoryProject, factoryErrorCode, getFactoryProject, refreshFactoryProjects,
   setFocusProject, updateFactoryProject, type FactoryErrorCode,
@@ -46,6 +47,7 @@ export function useFactoryDraft() {
       try {
         const created = await createFactoryProject(draft, seriesRef.current);
         setFields(current => rebaseDraft(draft, pickDraftFields(created), current));
+        projectRef.current = created;
         setProject(created); setSeriesForNew(null); setFocusProject(created.id);
         setSaveState('saved'); void refreshFactoryProjects();
         return true;
@@ -129,6 +131,24 @@ export function useFactoryDraft() {
     } catch (reason) { setError(factoryErrorCode(reason)); }
   }, []);
 
+  /** Re-reads the stored project after a plan run without touching unsaved field edits. */
+  const refreshProject = useCallback(async (): Promise<FactoryProject | null> => {
+    const current = projectRef.current;
+    if (!current) return null;
+    try {
+      const latest = await getFactoryProject(current.id);
+      if (!latest) return null;
+      // Only adopt it if the user is still on the same project.
+      if (projectRef.current?.id === latest.id) { setProject(latest); void refreshFactoryProjects(); }
+      return latest;
+    } catch (reason) { setError(factoryErrorCode(reason)); return null; }
+  }, []);
+
+  /** A saved plan edit: keep the local project copy in step with the store. */
+  const setPlanState = useCallback((planState: PlanState) => {
+    setProject(current => current ? { ...current, planState } : current);
+  }, []);
+
   const remove = useCallback(async (id: string): Promise<boolean> => {
     try {
       await deleteFactoryProject(id);
@@ -138,6 +158,9 @@ export function useFactoryDraft() {
     } catch (reason) { setError(factoryErrorCode(reason)); void refreshFactoryProjects(); return false; }
   }, []);
 
-  return { project, fields, edit, save, open, startNew, reload, remove, saveState, error, loading, dirty, issues, showIssues, seriesForNew };
+  /** The project as of the last finished save (state may not have re-rendered yet). */
+  const getProject = useCallback(() => projectRef.current, []);
+
+  return { project, fields, edit, save, open, startNew, reload, refreshProject, setPlanState, getProject, remove, saveState, error, loading, dirty, issues, showIssues, seriesForNew };
 }
 export type FactoryDraft = ReturnType<typeof useFactoryDraft>;

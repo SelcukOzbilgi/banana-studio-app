@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FactoryLanguage } from '../../lib/contentFactory/formats';
+import type { DraftPatch } from '../../lib/contentFactory/project';
+import { topicWithHook, type EpisodePlan, type PlanRunView, type PlanState, type TopicEnhanceResult, type UnitPrices } from '../../lib/contentFactory/planReview';
+import { t } from '../../lib/contentFactory/i18n';
+import { factoryErrorCode, type FactoryErrorCode } from '../../services/contentFactoryService';
+import {
+  cancelFactoryPlan, enhanceFactoryTopic, getFactoryPlanRun, loadFactoryUnitPrices, requestErrorText, saveFactoryPlan, startFactoryPlan,
+} from '../../services/contentFactoryPlanService';
+
+const POLL_MS = 1200;
+
+/** Fork: the latest plan run of one project, polled while it runs. A run
+ * started before the panel was closed is picked up again when it reopens. */
+export function usePlanRun(projectId: string | null, language: FactoryLanguage, onFinished: (run: PlanRunView) => void) {
+  const [run, setRun] = useState<PlanRunView | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const finished = useRef(onFinished); finished.current = onFinished;
+  const projectRef = useRef(projectId); projectRef.current = projectId;
+  const runRef = useRef(run); runRef.current = run;
+
+  useEffect(() => { setRun(null); setStartError(null); setCancelling(false); }, [projectId]);
+
+  // Poll: once on open (resume), then every POLL_MS while running.
+  const running = run?.status === 'running';
+  const runId = run?.runId ?? null;
+  useEffect(() => {
+    if (!projectId) return;
+    if (run && !running) return;
+    const abort = new AbortController();
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const latest = await getFactoryPlanRun(projectId, abort.signal);
+        if (abort.signal.aborted || projectRef.current !== projectId) return;
+        const previous = runRef.current;
+        runRef.current = latest;
+        setRun(latest);
+        if (latest && previous?.status === 'running' && latest.runId === previous.runId && latest.status !== 'running') finished.current(latest);
+        if (latest?.status === 'running') timer = window.setTimeout(tick, POLL_MS);
+        else setCancelling(false);
+      } catch {
+        if (!abort.signal.aborted) timer = window.setTimeout(tick, POLL_MS * 3);
+      }
+    };
+    timer = window.setTimeout(tick, run ? POLL_MS : 0);
+    return () => { abort.abort(); window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, running, runId]);
+
+  const start = useCallback(async (id: string, mode: 'plan' | 'critique' = 'plan'): Promise<boolean> => {
+    setStartError(null);
+    try { setRun(await startFactoryPlan(id, language, mode)); return true; }
+    catch (error) { setStartError(requestErrorText(error, language, t(language, 'plan.startError'))); return false; }
+  }, [language]);
+
+  const cancel = useCallback(async () => {
+    if (!projectRef.current) return;
+    setCancelling(true);
+    try { await cancelFactoryPlan(projectRef.current); } catch { setCancelling(false); }
+  }, []);
+
+  const dismiss = useCallback(() => { setRun(current => current && current.status !== 'running' ? null : current); setStartError(null); }, []);
+
+  return { run, start, cancel, dismiss, cancelling, startError };
+}
+
+export type PlanSaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+const PLAN_AUTOSAVE_MS = 700;
+
+/** Fork: local copy of the stored plan; every edit is saved after a short pause with the plan revision it was based on. */
+export function usePlanEditor(projectId: string | null, stored: PlanState | null | undefined, onSaved: (state: PlanState) => void) {
+  const [plan, setPlan] = useState<EpisodePlan | null>(stored?.plan ?? null);
+  const [saveState, setSaveState] = useState<PlanSaveState>('idle');
+  const [error, setError] = useState<FactoryErrorCode | null>(null);
+  const base = useRef<{ projectId: string | null; revision: number; plan: EpisodePlan } | null>(stored ? { projectId, revision: stored.planRevision, plan: stored.plan } : null);
+  const saved = useRef(onSaved); saved.current = onSaved;
+  const latest = useRef(plan); latest.current = plan;
+
+  // A new stored plan (generation, critique, reload) replaces the local copy unless it is our own save.
+  useEffect(() => {
+    if (!stored) { base.current = null; setPlan(null); return; }
+    if (base.current && base.current.projectId === projectId && base.current.revision === stored.planRevision) return;
+    base.current = { projectId, revision: stored.planRevision, plan: stored.plan };
+    setPlan(stored.plan); setSaveState('idle'); setError(null);
+  }, [stored, projectId]);
+
+  const dirty = !!plan && !!base.current && plan !== base.current.plan;
+  useEffect(() => {
+    if (!dirty || !projectId || saveState === 'conflict') return;
+    const timer = window.setTimeout(async () => {
+      const sending = latest.current, from = base.current;
+      if (!sending || !from) return;
+      setSaveState('saving');
+      try {
+        const next = await saveFactoryPlan(projectId, sending, from.revision);
+        // Keep later local edits; the stored copy only becomes the new base.
+        if (base.current?.projectId !== projectId) return;
+        base.current = { projectId, revision: next.planRevision, plan: latest.current === sending ? next.plan : sending };
+        if (latest.current === sending) setPlan(next.plan);
+        setSaveState('saved'); setError(null);
+        saved.current(next);
+      } catch (reason) {
+        const code = factoryErrorCode(reason);
+        setError(code); setSaveState(code === 'CF_CONFLICT' ? 'conflict' : 'error');
+      }
+    }, PLAN_AUTOSAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [plan, dirty, projectId, saveState]);
+
+  const edit = useCallback((change: (plan: EpisodePlan) => EpisodePlan) => {
+    setPlan(current => current ? change(current) : current);
+    setSaveState(state => state === 'conflict' ? state : 'idle');
+  }, []);
+  /** After a conflict: drop the local edit and take the stored plan. */
+  const adopt = useCallback((state: PlanState) => {
+    base.current = { projectId, revision: state.planRevision, plan: state.plan };
+    setPlan(state.plan); setSaveState('idle'); setError(null);
+  }, [projectId]);
+
+  return { plan, edit, saveState, error, adopt, dirty };
+}
+
+type EnhanceStatus = 'idle' | 'running' | 'done' | 'error';
+/** Fork: topic Enhance for the setup step: the suggestion waits for Accept/Reject; Undo restores the previous topic. */
+export function useTopicEnhance(input: { language: FactoryLanguage; topic: string; formatId: string | null; projectId: string | null; onChange: (patch: DraftPatch) => void }) {
+  const [status, setStatus] = useState<EnhanceStatus>('idle');
+  const [result, setResult] = useState<TopicEnhanceResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [undoTopic, setUndoTopic] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const latest = useRef(input); latest.current = input;
+
+  useEffect(() => () => abort.current?.abort(), []);
+  // The undo offer fades after 10 s (10 §5).
+  useEffect(() => {
+    if (undoTopic === null) return;
+    const timer = window.setTimeout(() => setUndoTopic(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [undoTopic]);
+
+  const run = useCallback(async () => {
+    const { language, topic, formatId, projectId } = latest.current;
+    if (!topic.trim()) return;
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    setStatus('running'); setError(null); setResult(null);
+    try {
+      const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language }, controller.signal);
+      if (controller.signal.aborted) return;
+      setResult(value); setStatus('done');
+    } catch (reason) {
+      if (controller.signal.aborted) { setStatus('idle'); return; }
+      setError(requestErrorText(reason, language, t(language, 'enhance.error'))); setStatus('error');
+    }
+  }, []);
+  const stop = useCallback(() => { abort.current?.abort(); setStatus('idle'); }, []);
+  const accept = useCallback(() => {
+    if (!result) return;
+    setUndoTopic(latest.current.topic);
+    latest.current.onChange({ topic: result.improvedTopic });
+    setResult(null); setStatus('idle');
+  }, [result]);
+  const reject = useCallback(() => { setResult(null); setStatus('idle'); setError(null); }, []);
+  const undo = useCallback(() => {
+    if (undoTopic === null) return;
+    latest.current.onChange({ topic: undoTopic });
+    setUndoTopic(null);
+  }, [undoTopic]);
+  const pickHook = useCallback((hook: string) => {
+    const { language, topic, onChange } = latest.current;
+    onChange({ topic: topicWithHook(topic, hook, t(language, 'enhance.hookLabel')) });
+  }, []);
+
+  return { status, result, error, undoTopic, run, stop, accept, reject, undo, pickHook };
+}
+export type TopicEnhanceController = ReturnType<typeof useTopicEnhance>;
+
+/** Unit prices for the cost meter (read once per session). */
+export function useUnitPrices(): UnitPrices {
+  const [prices, setPrices] = useState<UnitPrices>({ imageUsd: null, videoClipUsd: null });
+  useEffect(() => { let live = true; void loadFactoryUnitPrices().then(value => { if (live) setPrices(value); }); return () => { live = false; }; }, []);
+  return prices;
+}

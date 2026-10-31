@@ -16,6 +16,9 @@ import { EmptyStep, EpisodeInspector } from './EpisodeInspector';
 import { PersistentPreview, SceneStrip, usePreviewClock } from './PersistentPreview';
 import { WorksPicker } from './WorksPicker';
 import { Segmented } from './ui';
+import { PlanStep } from './PlanStep';
+import { usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
+import { planPreviewScenes } from '../../lib/contentFactory/planReview';
 
 const BAR_FALLBACK_PX = 53;
 /** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
@@ -56,8 +59,37 @@ export default function ContentFactoryPanel() {
   const top = useBarBottom();
 
   const format = findFormat(draft.fields.formatId) ?? null;
-  const scenes = previewScenes(format, draft.fields.durationSec);
-  const clock = usePreviewClock(draft.fields.durationSec);
+  const projectId = draft.project?.id ?? null;
+  const planState = draft.project?.planState ?? null;
+  const editor = usePlanEditor(projectId, planState, draft.setPlanState);
+  const planRun = usePlanRun(projectId, language, run => { if (run.status === 'done') void draft.refreshProject(); });
+  const enhance = useTopicEnhance({ language, topic: draft.fields.topic, formatId: draft.fields.formatId, projectId, onChange: draft.edit });
+  const prices = useUnitPrices();
+  const running = planRun.run?.status === 'running';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  const previewDuration = editor.plan ? editor.plan.durationSec : draft.fields.durationSec;
+  const scenes = editor.plan ? planPreviewScenes(editor.plan) : previewScenes(format, draft.fields.durationSec);
+  const clock = usePreviewClock(previewDuration);
+
+  // "Planı oluştur": needs a format and a topic; an unsaved draft is saved first.
+  const createBlocker = !format ? t(language, 'plan.needsFormat') : !draft.fields.topic.trim() ? t(language, 'plan.needsTopic') : null;
+  const canCreate = !createBlocker && !running;
+  const createPlan = useCallback(async () => {
+    if (createBlocker || running) return;
+    if ((!draft.project || draft.dirty) && !await draft.save()) return;
+    const project = draft.getProject();
+    if (!project) return;
+    setViewing('plan');
+    await planRun.start(project.id, 'plan');
+  }, [createBlocker, running, draft, planRun]);
+  const runCritic = useCallback(() => { if (projectId && !running) void planRun.start(projectId, 'critique'); }, [projectId, running, planRun]);
+  const enhanceRef = useRef(enhance.run); enhanceRef.current = enhance.run;
 
   const close = useCallback(() => {
     if (draft.project && draft.dirty) void draft.save();
@@ -122,6 +154,7 @@ export default function ContentFactoryPanel() {
     event.stopPropagation();
     if (action === 'close') { event.preventDefault(); close(); }
     if (action === 'save') { event.preventDefault(); void draft.save(); }
+    if (action === 'enhance') { event.preventDefault(); setViewing('setup'); void enhanceRef.current(); }
   };
 
   const title = draft.project ? episodeLabel(draft.project) : t(language, 'panel.newEpisode');
@@ -151,9 +184,9 @@ export default function ContentFactoryPanel() {
           className="flex items-center gap-1.5 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1.5 text-[11.5px] text-violet-200 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
           <Save size={13} />{t(language, 'save.action')}<kbd className="font-mono text-[9.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
         </button>}
-        <button type="button" aria-disabled="true" title={t(language, 'setup.createPlanSoon')} onClick={event => event.preventDefault()}
-          className="flex h-8 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.05] bg-gray-800/80 px-3 text-[11.5px] font-bold text-gray-500">
-          {t(language, 'setup.createPlan')}<ArrowRight size={13} />
+        <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
+          className="flex h-8 items-center gap-1.5 rounded-xl bg-lime-300 px-3 text-[11.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500">
+          {running ? <><Loader2 size={13} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}<ArrowRight size={13} /></>}
         </button>
         <Segmented label={t(language, 'panel.language')} size="sm" value={language} onChange={value => void setFactoryLanguage(value)}
           options={FACTORY_LANGUAGES.map(value => ({ value, label: value.toUpperCase() }))} />
@@ -182,21 +215,30 @@ export default function ContentFactoryPanel() {
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
-                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} />
+                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} />
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
                     <span className="text-[11px] text-gray-500">{t(language, 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
                       {!draft.project && <button type="button" onClick={() => void draft.save()} className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12px] text-violet-200 hover:bg-violet-500/20"><Save size={14} />{t(language, 'save.action')}</button>}
-                      <button type="button" aria-disabled="true" title={t(language, 'setup.createPlanSoon')} onClick={event => event.preventDefault()}
-                        className="flex h-9 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.05] bg-gray-800/80 px-3.5 text-[12px] font-bold text-gray-500">{t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>
+                      {planState && <button type="button" onClick={() => setViewing('plan')} className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[12px] text-gray-300 hover:bg-white/[0.05]">{t(language, 'step.plan')}<ArrowRight size={14} /></button>}
+                      {!planState && <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
+                        className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800/80 disabled:text-gray-500">{running ? t(language, 'plan.running') : t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>}
                     </div>
                   </div>
+                  {createBlocker && draft.fields.topic.trim() && <p className="mt-2 text-right text-[11px] text-gray-500">{createBlocker}</p>}
                 </>
-                : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+                : viewing === 'plan'
+                  ? <PlanStep language={language} state={planState} plan={editor.plan} onEdit={editor.edit} saveState={editor.saveState}
+                    onReloadPlan={() => void draft.refreshProject().then(latest => { if (latest?.planState) editor.adopt(latest.planState); })}
+                    run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
+                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker}
+                    critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
+                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} />
+                  : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PersistentPreview language={language} scenes={scenes} durationSec={draft.fields.durationSec} clock={clock} cover={format?.cover} />
+          <PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} />
         </aside>
       </div>
@@ -204,7 +246,7 @@ export default function ContentFactoryPanel() {
 
     <footer className="flex h-[58px] shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 py-2">
       <span className="hidden w-[152px] shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
-      <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={draft.fields.durationSec} clock={clock} /></div>
+      <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={previewDuration} clock={clock} /></div>
     </footer>
   </div>;
 }

@@ -56,11 +56,18 @@
 .cf-kenburns { animation: cf-kenburns var(--cf-scene-duration, 2.5s) ease-in-out both; }
 .cf-flash { animation: cf-flash .35s ease-out both; }
 
+/* Enhance diff: added words glow green, then settle (1.2 s). Cost bump on change. */
+@keyframes cf-added { from { background-color: rgba(16, 185, 129, .32); } to { background-color: rgba(16, 185, 129, .08); } }
+@keyframes cf-bump { 0% { transform: translateY(0); } 40% { transform: translateY(-3px); color: #d9f99d; } 100% { transform: none; } }
+.cf-added { border-radius: 3px; background-color: rgba(16, 185, 129, .08); animation: cf-added 1.2s ease-out both; }
+.cf-bump { display: inline-block; animation: cf-bump .4s ease-out both; }
+.cf-bar > span { transition: flex-grow .4s ease-out; }
+
 .cf-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .12) transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   .cf-overlay, .cf-step-in, .cf-drop, .cf-pop, .cf-saved, .cf-spin, .cf-pulse, .cf-link-fill,
-  .cf-kenburns, .cf-flash, .cf-shimmer::after, .cf-beat::after, .cf-launcher::after { animation: none !important; }
+  .cf-kenburns, .cf-flash, .cf-added, .cf-bump, .cf-shimmer::after, .cf-beat::after, .cf-launcher::after { animation: none !important; }
   .cf-flash { opacity: 0; }
-  .cf-motion-safe { transition: none !important; }
+  .cf-motion-safe, .cf-bar > span { transition: none !important; }
 }

@@ -9,7 +9,8 @@
 /** Where the key event started. `foreign` = menus, dialogs and portals the
  * overlay does not own (e.g. the model badge menu); they handle their own keys. */
 export type KeyZone = 'panel' | 'panel-text' | 'background' | 'foreign';
-export type FactoryKeyAction = 'close' | 'save' | 'contain' | 'pass';
+/** `enhance` = ⌘⇧E inside the panel runs the factory's topic Enhance (never the composer's). */
+export type FactoryKeyAction = 'close' | 'save' | 'enhance' | 'contain' | 'pass';
 
 export interface KeyLike {
   key: string;
@@ -28,6 +29,7 @@ export function factoryKeyAction(event: KeyLike, zone: KeyZone): FactoryKeyActio
   const mod = !!(event.metaKey || event.ctrlKey);
   if (event.key === 'Escape' && !mod && !event.altKey && !event.shiftKey) return event.repeat ? 'contain' : 'close';
   if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') return event.repeat ? 'contain' : 'save';
+  if (mod && !event.altKey && event.shiftKey && event.key.toLowerCase() === 'e' && zone !== 'background') return event.repeat ? 'contain' : 'enhance';
   return 'contain';
 }
 
