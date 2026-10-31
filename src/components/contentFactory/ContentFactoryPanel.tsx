@@ -113,7 +113,10 @@ export default function ContentFactoryPanel() {
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const zone = zoneOf(event.target, panelRef.current);
     const action = factoryKeyAction(event, zone);
-    if (action === 'pass') return;
+    // Menus rendered by panel children (e.g. the model badge portal) already
+    // handled their keys in React; the native event still must not reach the
+    // gallery/composer listeners on document and window.
+    if (action === 'pass') { event.stopPropagation(); return; }
     // React's root listener sits below document/window: stopping here keeps the
     // composer's ⌘⇧E/⌘Z and the gallery's ⌘K and arrows from firing underneath.
     event.stopPropagation();
