@@ -10,6 +10,8 @@ const MESSAGES = {
   provider_unavailable: { tr: p => `${p.label} bağlantısı hazır değil; bu adım çalıştırılamadı.`, en: p => `${p.label} is not connected; this step could not run.` },
   provider_failed: { tr: p => `${p.label}, ${p.stepTr} adımında hata verdi: ${p.detail}`, en: p => `${p.label} failed during ${p.stepEn}: ${p.detail}` },
   bad_json: { tr: p => `${p.label} ${p.stepTr} adımında geçerli JSON döndürmedi; onarım denemesi de başarısız oldu. Yeniden dene.`, en: p => `${p.label} did not return valid JSON during ${p.stepEn}, and the repair attempt failed. Try again.` },
+  invalid_plan: { tr: p => `Plan doğrulamadan geçmiyor (${p.count} hata); eleştiriden önce düzeltilmeli.`, en: p => `The plan fails validation (${p.count} errors); fix it before the critique.` },
+  bad_critique: { tr: p => `${p.label} eleştiriyi beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the critique in the expected format. Try again.` },
   aborted: { tr: () => 'Plan üretimi iptal edildi.', en: () => 'Plan generation was cancelled.' },
 };
 

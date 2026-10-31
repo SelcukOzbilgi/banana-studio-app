@@ -8,6 +8,7 @@
 //   from Keychain by main.mjs); this module never reads or returns it.
 
 import { buildClaudeCliArgs, buildClaudeCliInput, runClaudeCli } from '../../claudeCli.mjs';
+import { LOCAL_AUTH } from '../../context.mjs';
 
 export const PLAN_CLAUDE_MODEL = 'anthropic/claude-opus-5.5';
 export const PLAN_GEMINI_MODEL = 'gemini-3.8-flash';
@@ -52,8 +53,15 @@ function captureResponse() {
 /**
  * @param {{ handler: (req: any, res: any) => Promise<unknown>, request: { headers?: Record<string, string> }, model?: string }} options
  *   `handler` is the default export of api/gemini-generate.ts (main.mjs already
- *   imports it); `request` is the incoming Content Factory request, whose
- *   Authorization header lets the handler's requireUser() accept the call.
+ *   imports it); `request` is the incoming Content Factory request.
+ *
+ * Auth: the desktop bundle (scripts/build-desktop.mjs) replaces
+ * api/_lib/auth.ts with desktop/server/auth.mjs, whose requireUser() trusts
+ * only the in-process `req[LOCAL_AUTH]` symbol. http.mjs sets it after the
+ * bootstrap-cookie check; there is no bearer token in desktop mode. So the
+ * synthetic request inherits that symbol from the authenticated incoming
+ * request (a symbol cannot be sent over HTTP, so this cannot be forged by the
+ * WebView). Authorization is forwarded too, only for the unbundled web path.
  */
 export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL }) {
   if (typeof handler !== 'function') throw new TypeError('createGeminiRunner needs the gemini-generate handler.');
@@ -64,6 +72,7 @@ export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL
     if (request?.headers?.authorization) headers.authorization = request.headers.authorization;
     const req = {
       method: 'POST', headers,
+      ...(request?.[LOCAL_AUTH] === true ? { [LOCAL_AUTH]: true } : {}),
       body: {
         model,
         contents: [{ role: 'user', parts: [{ text: user }] }],
@@ -75,7 +84,7 @@ export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL
     const { status, body } = await done;
     if (status >= 400 || !body || typeof body.text !== 'string') {
       const detail = typeof body?.error === 'string' ? body.error.slice(0, 240) : `HTTP ${status}`;
-      if (status === 401) throw new Error(`Gemini oturum doğrulaması başarısız: ${detail}`);
+      if (status === 401) throw new Error(`Gemini isteği oturum doğrulamasından geçmedi (yerel Banana Studio oturumu gerekli): ${detail}`);
       if (/not configured/i.test(detail)) throw new Error('Gemini API anahtarı (GEMINI_API_KEY) Keychain\'de yok. AI ayarlarından ekle.');
       if (status === 429) throw new Error(`Gemini kota sınırına ulaşıldı: ${detail}`);
       throw new Error(`Gemini isteği başarısız (${status}): ${detail}`);

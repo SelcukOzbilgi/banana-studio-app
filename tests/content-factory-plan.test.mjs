@@ -4,7 +4,9 @@ import format from '../desktop/server/contentFactory/plan/formats/bogaz-duellosu
 import { resolveFormat } from '../desktop/server/contentFactory/plan/formats/index.mjs';
 import { buildCritiqueSchema, buildPlanSchema, estimateCost, normalizePlan, validatePlan, validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
 import { buildCriticPrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from '../desktop/server/contentFactory/plan/prompts.mjs';
-import { PlanError, STEP_EFFORT, generatePlan, normalizeUsage, parseModelJson } from '../desktop/server/contentFactory/plan/engine.mjs';
+import { PlanError, STEP_EFFORT, critiquePlan, generatePlan, normalizeUsage, parseModelJson } from '../desktop/server/contentFactory/plan/engine.mjs';
+import { requireUser } from '../desktop/server/auth.mjs';
+import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { createClaudeRunner, createGeminiRunner } from '../desktop/server/contentFactory/plan/providers.mjs';
 import { composeCharacterSheetPrompt, composeSceneImagePrompt, composeSceneVideoPrompt } from '../desktop/server/contentFactory/plan/compose.mjs';
 
@@ -467,4 +469,68 @@ test('engine + runners end to end with fake transports, including validation', a
   const result = await generatePlan(base, { runClaude, clock: clock() });
   assert.equal(result.validation.ok, true);
   assert.equal(result.critique.verdict, 'approve');
+});
+
+// ---------------------------------------------------------------------------
+// Critic-only entry
+
+test('critiquePlan makes exactly one critic call and never revises', async () => {
+  const runClaude = fake([revise]), runGemini = fake([]);
+  const saved = { ...validPlan(), costEstimate: estimateCost(validPlan(), format) };
+  const result = await critiquePlan({ format: 'bogaz-duellosu', plan: saved }, { runClaude, runGemini, clock: clock() });
+  assert.deepEqual(runClaude.calls.map(c => `${c.step}:${c.effort}`), ['critic:medium']);
+  assert.equal(runGemini.calls.length, 0);
+  assert.equal(runClaude.calls[0].schema.title, 'ContentFactoryPlanCritique');
+  assert.doesNotMatch(runClaude.calls[0].user, /costEstimate/, 'critic sees the model-written plan only');
+  assert.doesNotMatch(runClaude.calls[0].user, /<topic>/);
+  assert.equal(result.critique.verdict, 'revise');
+  assert.equal(result.critique.revised, false);
+  assert.deepEqual(result.steps.map(s => s.step), ['critic']);
+  assert.deepEqual({ calls: result.usage.calls, inputTokens: result.usage.inputTokens }, { calls: 1, inputTokens: 10 });
+});
+
+test('critiquePlan: provider choice, invalid plans and malformed critiques', async () => {
+  const runGemini = fake([approve]);
+  const viaGemini = await critiquePlan({ format: 'bogaz-duellosu', plan: { ...validPlan(), language: 'en' }, provider: 'gemini', lang: 'en' }, { runGemini, clock: clock() });
+  assert.equal(viaGemini.provider, 'gemini');
+  assert.match(runGemini.calls[0].system, /in English/);
+
+  const broken = validPlan(); broken.scenes[0].durationSec = 9;
+  const never = fake([]);
+  await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: broken }, { runClaude: never }),
+    err => err.code === 'invalid_plan' && /Plan doğrulamadan geçmiyor/.test(err.message) && err.details.length > 0);
+  assert.equal(never.calls.length, 0, 'no call is spent on an invalid plan');
+  await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: validPlan() }, { runClaude: fake([{ verdict: 'maybe' }]) }),
+    err => err.code === 'bad_critique' && /beklenen biçimde döndürmedi/.test(err.message));
+  await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: validPlan(), provider: 'x' }, {}), err => err.code === 'unknown_provider');
+});
+
+// ---------------------------------------------------------------------------
+// Gemini runner against the desktop auth boundary (fake handler, real requireUser)
+
+test('Gemini runner carries the native session marker that desktop requireUser checks', async () => {
+  setWorkspace({ user: { id: 'local-user' } });
+  try {
+    let seenUser;
+    // Same auth call the bundled gemini-generate handler makes in desktop mode.
+    const handler = async (req, res) => {
+      const user = await requireUser(req, res);
+      if (!user) return;
+      seenUser = user;
+      return res.status(200).json({ text: '{"ok":true}', usageMetadata: null });
+    };
+    const request = { headers: { cookie: 'banana_x=y' }, [LOCAL_AUTH]: true };
+    const ok = await createGeminiRunner({ handler, request })({ system: 's', user: 'u', schema: buildCritiqueSchema(), effort: 'medium' });
+    assert.equal(ok.text, '{"ok":true}');
+    assert.deepEqual(seenUser, { id: 'local-user' });
+
+    // A request that never passed the bootstrap-cookie check is refused, even with a bearer header.
+    const outsider = createGeminiRunner({ handler, request: { headers: { authorization: 'Bearer forged' } } });
+    await assert.rejects(outsider({ system: 's', user: 'u', schema: buildCritiqueSchema(), effort: 'medium' }),
+      /oturum doğrulamasından geçmedi.*Open this workspace in Banana Studio/);
+    const truthy = createGeminiRunner({ handler, request: { headers: {}, [LOCAL_AUTH]: 'yes' } });
+    await assert.rejects(truthy({ system: 's', user: 'u', schema: buildCritiqueSchema(), effort: 'medium' }), /oturum doğrulamasından geçmedi/);
+  } finally {
+    setWorkspace(undefined);
+  }
 });

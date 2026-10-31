@@ -46,6 +46,36 @@ export function normalizeUsage(usage) {
   return { inputTokens: n(usage.input_tokens) + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens), outputTokens: n(usage.output_tokens) };
 }
 
+/**
+ * One provider call: picks the injected runner, records a step with timing
+ * and usage, and turns runner failures into PlanError. Shared by
+ * generatePlan() and critiquePlan().
+ */
+function createCaller({ deps, lang, signal, clock, steps, onCall = () => {} }) {
+  const abortError = () => new PlanError('aborted', {}, { lang });
+  return async (step, name, prompt, schema) => {
+    if (signal?.aborted) throw abortError();
+    const run = deps[RUNNER_KEYS[name]];
+    if (typeof run !== 'function') {
+      steps.push({ step, provider: name, status: 'failed', reason: 'provider_unavailable' });
+      throw new PlanError('provider_unavailable', stepParams(step, name), { lang });
+    }
+    onCall();
+    const started = clock.now();
+    let output;
+    try {
+      output = await run({ step, system: prompt.system, user: prompt.user, schema, effort: STEP_EFFORT[step], signal });
+    } catch (error) {
+      steps.push({ step, provider: name, status: 'failed', durationMs: clock.now() - started });
+      if (signal?.aborted || error?.code === 'aborted') throw abortError();
+      throw new PlanError('provider_failed', { ...stepParams(step, name), detail: error?.message || String(error) }, { lang, cause: error });
+    }
+    const parsed = parseModelJson(output);
+    steps.push({ step, provider: name, status: parsed.ok ? 'ok' : 'bad_json', durationMs: clock.now() - started, usage: normalizeUsage(output?.usage) });
+    return parsed;
+  };
+}
+
 const criticOptions = (critic, provider) => {
   if (critic === false || critic?.enabled === false) return null;
   return { provider: (critic && typeof critic === 'object' && critic.provider) || provider };
@@ -92,29 +122,8 @@ export async function generatePlan(input = {}, deps = {}) {
   let calls = 0;
 
   const warn = (code, tr, en) => warnings.push({ code, tr, en });
-  const abortError = () => new PlanError('aborted', {}, { lang });
 
-  const call = async (step, name, prompt, schema) => {
-    if (signal?.aborted) throw abortError();
-    const run = deps[RUNNER_KEYS[name]];
-    if (typeof run !== 'function') {
-      steps.push({ step, provider: name, status: 'failed', reason: 'provider_unavailable' });
-      throw new PlanError('provider_unavailable', stepParams(step, name), { lang });
-    }
-    calls += 1;
-    const started = clock.now();
-    let output;
-    try {
-      output = await run({ step, system: prompt.system, user: prompt.user, schema, effort: STEP_EFFORT[step], signal });
-    } catch (error) {
-      steps.push({ step, provider: name, status: 'failed', durationMs: clock.now() - started });
-      if (signal?.aborted || error?.code === 'aborted') throw abortError();
-      throw new PlanError('provider_failed', { ...stepParams(step, name), detail: error?.message || String(error) }, { lang, cause: error });
-    }
-    const parsed = parseModelJson(output);
-    steps.push({ step, provider: name, status: parsed.ok ? 'ok' : 'bad_json', durationMs: clock.now() - started, usage: normalizeUsage(output?.usage) });
-    return parsed;
-  };
+  const call = createCaller({ deps, lang, signal, clock, steps, onCall: () => { calls += 1; } });
 
   const withinBudget = (step, name) => {
     if (calls < maxCalls) return true;
@@ -203,6 +212,49 @@ export async function generatePlan(input = {}, deps = {}) {
     steps,
     fixes,
     warnings,
+    formatId: format.id,
+    lang,
+    createdAt: new Date(clock.now()).toISOString(),
+  };
+}
+
+/**
+ * Critic-only pass on an existing plan: exactly one provider call, no repair
+ * and no revise round. The caller decides what to do with the findings.
+ * @param {{ format: string | object, plan: object, provider?: 'claude'|'gemini', lang?: 'tr'|'en',
+ *   videoScenes?: { min?: number, max?: number, preferred?: number }, signal?: AbortSignal }} input
+ * @param {{ runClaude?: Function, runGemini?: Function, clock?: { now(): number } }} deps
+ */
+export async function critiquePlan(input = {}, deps = {}) {
+  const lang = input.lang ?? 'tr';
+  if (!PLAN_LANGUAGES.includes(lang)) throw new PlanError('unknown_language', { lang });
+  const format = resolveFormat(input.format);
+  if (!format) throw new PlanError('unknown_format', { format: typeof input.format === 'string' ? input.format : input.format?.id ?? '?' }, { lang });
+  const provider = input.provider ?? DEFAULT_PLAN_PROVIDER;
+  if (!PLAN_PROVIDERS.includes(provider)) throw new PlanError('unknown_provider', { provider }, { lang });
+  const validation = validatePlan(input.plan, format, { lang, videoScenes: input.videoScenes });
+  if (!validation.ok) throw new PlanError('invalid_plan', { count: validation.errors.length }, { lang, details: validation.errors });
+
+  const clock = deps.clock ?? { now: () => Date.now() };
+  const steps = [];
+  const startedAt = clock.now();
+  const call = createCaller({ deps, lang, signal: input.signal, clock, steps });
+  const { costEstimate, ...plan } = input.plan; // the critic judges the model-written plan only
+  const rules = effectiveRules(format, { videoScenes: input.videoScenes });
+  const schema = buildCritiqueSchema();
+  const review = await call('critic', provider, buildCriticPrompt({ format, rules, lang, plan, warnings: validation.warnings }), schema);
+  const shape = review.ok ? validateSchema(review.value, schema) : [];
+  if (!review.ok || shape.length) {
+    steps[steps.length - 1].status = 'invalid_output';
+    throw new PlanError('bad_critique', stepParams('critic', provider), { lang, details: shape });
+  }
+  const step = steps[steps.length - 1];
+  return {
+    critique: { ...review.value, provider, revised: false },
+    validation,
+    usage: { calls: 1, ...step.usage, durationMs: clock.now() - startedAt },
+    provider,
+    steps,
     formatId: format.id,
     lang,
     createdAt: new Date(clock.now()).toISOString(),
