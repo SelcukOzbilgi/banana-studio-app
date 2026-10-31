@@ -45,11 +45,16 @@ const runRecord = result => ({
   steps: result.steps, fixes: result.fixes, warnings: result.warnings, createdAt: result.createdAt,
 });
 
-/** Stores a finished generatePlan() result and moves a setup-step project to the plan step. */
-export function savePlanResult(workspace, id, result) {
+/**
+ * Stores a finished generatePlan() result and moves a setup-step project to the plan step.
+ * `basedOnRevision` (the plan revision when the run started, null for none) keeps a
+ * regeneration from silently replacing edits saved while it ran; undefined skips the check.
+ */
+export function savePlanResult(workspace, id, result, basedOnRevision) {
   return transaction(workspace, () => {
     const current = readProject(workspace, id);
     if (!current) throw failure('CF_NOT_FOUND', 'Draft not found.');
+    if (basedOnRevision !== undefined && (current.planState?.planRevision ?? null) !== basedOnRevision) throw failure('CF_CONFLICT', 'The plan changed while a new one was being written.');
     const format = resolveFormat(result.formatId);
     const previous = current.planState;
     const planState = {

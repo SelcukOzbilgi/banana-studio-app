@@ -84,6 +84,14 @@ function update(workspace, args) {
   });
 }
 
+const deleteListeners = new WeakMap();
+/** Runs `listener(id)` after a project is deleted from this workspace (plan routes stop its run, drop its preview). */
+export function onProjectDeleted(workspace, listener) {
+  if (!deleteListeners.has(workspace)) deleteListeners.set(workspace, new Set());
+  deleteListeners.get(workspace).add(listener);
+  return () => deleteListeners.get(workspace)?.delete(listener);
+}
+
 /** Dispatches one Content Factory RPC; the store calls this only for names in CONTENT_FACTORY_RPCS. */
 export function contentFactoryRpc(workspace, name, args = {}) {
   switch (name) {
@@ -99,6 +107,7 @@ export function contentFactoryRpc(workspace, name, args = {}) {
       const id = requireId(args.p_id);
       if (!workspace.get(PROJECTS, id)) throw failure('CF_NOT_FOUND', 'Draft not found.');
       workspace.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(PROJECTS, id);
+      for (const listener of deleteListeners.get(workspace) ?? []) { try { listener(id); } catch { /* a listener never fails the delete */ } }
       return true;
     }
     case 'get_content_factory_settings': return sanitizeSettings(workspace.setting(SETTINGS_KEY));

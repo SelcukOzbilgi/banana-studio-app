@@ -156,6 +156,82 @@ test('cancel aborts the runner signal and leaves the project without a plan', as
   assert.equal(again.body.cancelled, false, 'cancelling a finished run is a no-op');
 });
 
+test('cancel wins over a runner that ignores the signal: the late result is not saved', async () => {
+  let release;
+  const deaf = fakeRunner({ plan: () => new Promise(resolve => { release = () => resolve({ text: JSON.stringify(validPlan()) }); }) });
+  const api = setup({ claude: deaf });
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await call(api['content-factory-plan-cancel'], 'POST', { projectId: project.id })).body.cancelled, true);
+  release();
+  await api.settled(project.id);
+  const run = (await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+  assert.equal(run.status, 'cancelled');
+  assert.deepEqual(api.claude.calls.map(c => c.step), ['plan'], 'no critic call after cancel');
+  assert.equal(ok('get_content_factory_project', { p_id: project.id }).planState, undefined);
+});
+
+test('a regeneration does not overwrite plan edits saved while it ran', async () => {
+  const api = setup();
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  let release;
+  const slow = fakeRunner({ plan: () => new Promise(resolve => { release = () => resolve({ text: JSON.stringify(validPlan()) }); }) });
+  const api2 = setup({ claude: slow });
+  await call(api2['content-factory-plan'], 'POST', { projectId: project.id, lang: 'en' });
+  await new Promise(resolve => setImmediate(resolve));
+  const state = ok('get_content_factory_project', { p_id: project.id }).planState;
+  const edited = structuredClone(state.plan); edited.scenes[0].imagePrompt = 'Edited during the run.';
+  ok('update_content_factory_plan', { p_id: project.id, p_plan: edited, p_plan_revision: state.planRevision });
+  release();
+  await api2.settled(project.id);
+  const run = (await call(api2['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+  assert.equal(run.status, 'failed');
+  assert.equal(run.error.code, 'plan_conflict');
+  assert.equal(ok('get_content_factory_project', { p_id: project.id }).planState.plan.scenes[0].imagePrompt, 'Edited during the run.');
+});
+
+test('deleting an episode stops its plan run and removes its preview folder', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-cf-del-'));
+  try {
+    let seen;
+    const hanging = fakeRunner({ plan: req => new Promise((_, reject) => { seen = req.signal; req.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { code: 'aborted' }))); }) });
+    const api = createContentFactoryRoutes({ workspace: store, runners: () => ({ runClaude: hanging.run }), log: () => {}, preview: { previews: { register: () => '' }, dataDir, runtimeScriptPath: () => null } });
+    const project = newProject();
+    const folder = path.join(dataDir, 'content-factory', 'previews', project.id);
+    fs.mkdirSync(folder, { recursive: true });
+    await call(api.routes['content-factory-plan'], 'POST', { projectId: project.id });
+    await new Promise(resolve => setImmediate(resolve));
+    ok('delete_content_factory_project', { p_id: project.id });
+    await api.settled(project.id);
+    assert.equal(seen.aborted, true);
+    const run = (await call(api.routes['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+    assert.equal(run.status, 'cancelled');
+    assert.equal(run.error.code, 'deleted');
+    assert.equal(fs.existsSync(folder), false);
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('runner errors with both languages show the matching language; bad ids carry TR/EN messages', async () => {
+  const failing = Object.assign(new Error('Gemini API anahtarı yok.'), { messages: { tr: 'Gemini API anahtarı yok.', en: 'The Gemini API key is missing.' } });
+  const api = setup({ claude: fakeRunner({ plan: failing }) });
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const run = (await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+  assert.match(run.error.tr, /anahtarı yok/);
+  assert.match(run.error.en, /key is missing/);
+  assert.doesNotMatch(run.error.en, /anahtar/);
+  const bad = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, projectId: '../x', lang: 'en' });
+  assert.equal(bad.statusCode, 400);
+  assert.equal(bad.body.error, 'Invalid project id.');
+  assert.match(bad.body.messages.tr, /Geçersiz/);
+  const format = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, formatId: 'nope', lang: 'en' });
+  assert.equal(format.body.code, 'unknown_format');
+});
+
 test('a failing provider ends the run with a TR/EN error; nothing is stored', async () => {
   const api = setup({ claude: fakeRunner({ plan: new Error('Claude CLI bulunamadı.') }) });
   const project = newProject();

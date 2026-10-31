@@ -456,6 +456,21 @@ test('Gemini runner calls the existing gemini-generate handler without touching 
   }
 });
 
+test('Gemini runner: cancel closes the in-flight handler call and stops waiting; errors carry TR and EN', async () => {
+  let closed = false;
+  const handler = (req, res) => new Promise(() => { res.on('close', () => { closed = true; }); });
+  const runGemini = createGeminiRunner({ handler, request: {} });
+  const abort = new AbortController();
+  const pending = runGemini({ system: 's', user: 'u', schema: buildCritiqueSchema(), effort: 'high', signal: abort.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  abort.abort();
+  await assert.rejects(pending, error => error.code === 'aborted');
+  assert.equal(closed, true, 'the handler saw a client close and can abort its provider request');
+
+  const noKey = createGeminiRunner({ handler: async (req, res) => res.status(500).json({ error: 'GEMINI_API_KEY not configured on server' }), request: {} });
+  await assert.rejects(noKey({ system: 's', user: 'u', schema: buildCritiqueSchema(), effort: 'high' }), error => /Keychain'de yok/.test(error.messages.tr) && /not in the Keychain/.test(error.messages.en));
+});
+
 test('engine + runners end to end with fake transports, including validation', async () => {
   const runClaude = createClaudeRunner({
     locator: { refresh: async () => ({ available: true, path: '/fake/claude' }) },

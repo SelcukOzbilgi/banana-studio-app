@@ -15,13 +15,17 @@ export const PLAN_GEMINI_MODEL = 'gemini-3.8-flash';
 /** A full 12-scene plan at high effort can take longer than the CLI's default 240 s. */
 export const PLAN_CLAUDE_TIMEOUT_MS = 600_000;
 
+/** Runner failure with both UI languages; the engine picks the run's language for the detail. */
+const runnerError = (tr, en, extra = {}) => Object.assign(new Error(tr), { messages: { tr, en }, ...extra });
+const abortedError = () => runnerError('İstek iptal edildi.', 'The request was cancelled.', { code: 'aborted' });
+
 /**
  * @param {{ locator: { refresh(): Promise<{ available: boolean, path?: string, error?: string }> }, run?: typeof runClaudeCli, timeoutMs?: number }} options
  */
 export function createClaudeRunner({ locator, run = runClaudeCli, timeoutMs = PLAN_CLAUDE_TIMEOUT_MS }) {
   return async function runClaude({ system, user, schema, effort, signal }) {
     const cli = await locator.refresh();
-    if (!cli.available) throw new Error(cli.error || 'Claude CLI bulunamadı.');
+    if (!cli.available) throw cli.error ? new Error(cli.error) : runnerError('Claude CLI bulunamadı.', 'Claude CLI was not found.');
     const output = await run({
       cliPath: cli.path,
       args: buildClaudeCliArgs({ model: PLAN_CLAUDE_MODEL, effort, system, schema }),
@@ -38,6 +42,7 @@ const THINKING = { low: 'LOW', medium: 'MEDIUM', high: 'HIGH', xhigh: 'HIGH', ma
 function captureResponse() {
   let resolve;
   const done = new Promise(r => { resolve = r; });
+  const listeners = new Set();
   const res = {
     statusCode: 200, headersSent: false, writableEnded: false, destroyed: false,
     setHeader() { return res; },
@@ -45,9 +50,12 @@ function captureResponse() {
     json(body) { res.writableEnded = true; resolve({ status: res.statusCode, body }); return res; },
     write() { return true; },
     end() { res.writableEnded = true; resolve({ status: res.statusCode, body: null }); return res; },
-    on() { return res; }, off() { return res; },
+    // The handler aborts its provider call on 'close' (a client disconnect); cancel uses the same path.
+    on(event, fn) { if (event === 'close') listeners.add(fn); return res; },
+    off(event, fn) { listeners.delete(fn); return res; },
   };
-  return { res, done };
+  const close = () => { res.destroyed = true; for (const fn of [...listeners]) fn(); };
+  return { res, done, close };
 }
 
 /**
@@ -66,8 +74,8 @@ function captureResponse() {
 export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL }) {
   if (typeof handler !== 'function') throw new TypeError('createGeminiRunner needs the gemini-generate handler.');
   return async function runGemini({ system, user, schema, effort, signal }) {
-    if (signal?.aborted) throw Object.assign(new Error('İstek iptal edildi.'), { code: 'aborted' });
-    const { res, done } = captureResponse();
+    if (signal?.aborted) throw abortedError();
+    const { res, done, close } = captureResponse();
     const headers = { 'content-type': 'application/json' };
     if (request?.headers?.authorization) headers.authorization = request.headers.authorization;
     const req = {
@@ -80,14 +88,23 @@ export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL
       },
     };
     const started = Date.now();
-    await handler(req, res);
-    const { status, body } = await done;
+    // Cancel closes the synthetic response: the handler aborts its in-flight
+    // Gemini request, and this runner stops waiting right away.
+    let onAbort;
+    const aborted = new Promise((_, reject) => { onAbort = () => { close(); reject(abortedError()); }; });
+    aborted.catch(() => {});
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let status, body;
+    try {
+      ({ status, body } = await Promise.race([Promise.resolve(handler(req, res)).then(() => done), aborted]));
+    } finally { signal?.removeEventListener('abort', onAbort); }
+    if (signal?.aborted) throw abortedError();
     if (status >= 400 || !body || typeof body.text !== 'string') {
       const detail = typeof body?.error === 'string' ? body.error.slice(0, 240) : `HTTP ${status}`;
-      if (status === 401) throw new Error(`Gemini isteği oturum doğrulamasından geçmedi (yerel Banana Studio oturumu gerekli): ${detail}`);
-      if (/not configured/i.test(detail)) throw new Error('Gemini API anahtarı (GEMINI_API_KEY) Keychain\'de yok. AI ayarlarından ekle.');
-      if (status === 429) throw new Error(`Gemini kota sınırına ulaşıldı: ${detail}`);
-      throw new Error(`Gemini isteği başarısız (${status}): ${detail}`);
+      if (status === 401) throw runnerError(`Gemini isteği oturum doğrulamasından geçmedi (yerel Banana Studio oturumu gerekli): ${detail}`, `The Gemini request failed the session check (a local Banana Studio session is required): ${detail}`);
+      if (/not configured/i.test(detail)) throw runnerError('Gemini API anahtarı (GEMINI_API_KEY) Keychain\'de yok. AI ayarlarından ekle.', 'The Gemini API key (GEMINI_API_KEY) is not in the Keychain. Add it in AI settings.');
+      if (status === 429) throw runnerError(`Gemini kota sınırına ulaşıldı: ${detail}`, `Gemini quota limit reached: ${detail}`);
+      throw runnerError(`Gemini isteği başarısız (${status}): ${detail}`, `The Gemini request failed (${status}): ${detail}`);
     }
     return { text: body.text, usage: body.usageMetadata ?? null, durationMs: Date.now() - started };
   };

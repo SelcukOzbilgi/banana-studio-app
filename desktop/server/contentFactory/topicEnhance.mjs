@@ -4,7 +4,7 @@
 // or Gemini responseJsonSchema), so tests use fakes and nothing here spawns a
 // CLI, reads a key or touches the network.
 
-import { parseModelJson, normalizeUsage } from './plan/engine.mjs';
+import { failureDetail, parseModelJson, normalizeUsage } from './plan/engine.mjs';
 import { validateSchema } from './plan/schema.mjs';
 import { PlanError, stepParams } from './plan/errors.mjs';
 
@@ -78,7 +78,7 @@ export async function enhanceTopic(input, deps) {
     output = await run({ step: 'enhance', system: prompt.system, user: prompt.user, schema: buildTopicEnhanceSchema(), effort: 'medium', signal });
   } catch (error) {
     if (signal?.aborted || error?.code === 'aborted') throw new PlanError('aborted', {}, { lang });
-    throw new PlanError('provider_failed', { ...stepParams('enhance', provider), detail: error?.message || String(error) }, { lang, cause: error });
+    throw new PlanError('provider_failed', { ...stepParams('enhance', provider), ...failureDetail(error) }, { lang, cause: error });
   }
   const parsed = parseModelJson(output);
   const result = parsed.ok ? normalizeTopicEnhance(parsed.value) : null;

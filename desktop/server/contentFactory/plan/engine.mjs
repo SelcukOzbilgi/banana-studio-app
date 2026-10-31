@@ -51,6 +51,12 @@ export function normalizeUsage(usage) {
  * and usage, and turns runner failures into PlanError. Shared by
  * generatePlan() and critiquePlan().
  */
+/** Runner errors may carry both UI languages (`messages`); otherwise the one message serves both. */
+export const failureDetail = error => {
+  const detail = error?.message || String(error);
+  return { detail, detailTr: error?.messages?.tr ?? detail, detailEn: error?.messages?.en ?? detail };
+};
+
 function createCaller({ deps, lang, signal, clock, steps, onCall = () => {} }) {
   const abortError = () => new PlanError('aborted', {}, { lang });
   return async (step, name, prompt, schema) => {
@@ -68,7 +74,12 @@ function createCaller({ deps, lang, signal, clock, steps, onCall = () => {} }) {
     } catch (error) {
       steps.push({ step, provider: name, status: 'failed', durationMs: clock.now() - started });
       if (signal?.aborted || error?.code === 'aborted') throw abortError();
-      throw new PlanError('provider_failed', { ...stepParams(step, name), detail: error?.message || String(error) }, { lang, cause: error });
+      throw new PlanError('provider_failed', { ...stepParams(step, name), ...failureDetail(error) }, { lang, cause: error });
+    }
+    // A runner that finished after cancel must not let the run go on (or be saved).
+    if (signal?.aborted) {
+      steps.push({ step, provider: name, status: 'cancelled', durationMs: clock.now() - started, usage: normalizeUsage(output?.usage) });
+      throw abortError();
     }
     const parsed = parseModelJson(output);
     steps.push({ step, provider: name, status: parsed.ok ? 'ok' : 'bad_json', durationMs: clock.now() - started, usage: normalizeUsage(output?.usage) });

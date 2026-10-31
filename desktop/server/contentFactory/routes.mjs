@@ -8,12 +8,15 @@
 // The provider is the `contentFactory` Enhance badge slot saved in the store;
 // the critic switch is the project's `planner.critic`. Runners are injected,
 // so tests use fakes; production wires createClaudeRunner/createGeminiRunner.
+import fs from 'node:fs';
+import path from 'node:path';
 import { requireUser } from '../auth.mjs';
 import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
 import { PlanError, critiquePlan, generatePlan } from './plan/engine.mjs';
 import { resolveFormat } from './plan/formats/index.mjs';
 import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from './plan/providers.mjs';
 import { readProject, reviewVideoScenes, saveCritique, savePlanResult, seriesCharacters } from './planStore.mjs';
+import { onProjectDeleted } from './projects.mjs';
 import { enhanceTopic } from './topicEnhance.mjs';
 import { composePreviewDraft } from './previewDraft.mjs';
 
@@ -31,12 +34,20 @@ const ROUTE_MESSAGES = {
   busy: { tr: 'Aynı anda en fazla iki plan yazılabilir. Birinin bitmesini bekle.', en: 'At most two plans run at once. Wait for one to finish.' },
   no_plan: { tr: 'Eleştirilecek bir plan yok.', en: 'There is no plan to critique.' },
   conflict: { tr: 'Plan bu sırada değişti; eleştiri kaydedilmedi. Yeniden çalıştır.', en: 'The plan changed meanwhile; the critique was not saved. Run it again.' },
+  plan_conflict: { tr: 'Plan bu sırada başka yerde düzenlendi; yeni plan üzerine yazılmadı. Yeniden oluştur.', en: 'The plan was edited elsewhere meanwhile; the new plan was not written over it. Generate it again.' },
+  deleted: { tr: 'Bölüm silindi; plan durduruldu.', en: 'The episode was deleted; the plan was stopped.' },
+  invalid_id: { tr: 'Geçersiz bölüm kimliği.', en: 'Invalid project id.' },
+  unknown_format: { tr: 'Bilinmeyen format.', en: 'Unknown format.' },
   unexpected: { tr: 'Plan kaydedilemedi.', en: 'The plan could not be saved.' },
   runtime_missing: { tr: 'Önizleme için HyperFrames çalışma ortamı gerekli. Aşağıdaki karttan CLI\'ı kur.', en: 'The preview needs the HyperFrames runtime. Install the CLI from the card below.' },
   preview_unavailable: { tr: 'Önizleme yalnız masaüstü uygulamasında çalışır.', en: 'The preview only works in the desktop app.' },
   preview_failed: { tr: 'Taslak önizleme oluşturulamadı.', en: 'The draft preview could not be built.' },
 };
 const routeError = code => ({ code, ...ROUTE_MESSAGES[code] });
+const rejectBody = (code, req) => {
+  const lang = req.body?.lang ?? req.query?.lang;
+  return { error: ROUTE_MESSAGES[code][LANGS.has(lang) ? lang : 'tr'], code, messages: routeError(code) };
+};
 const planErrorBody = error => error instanceof PlanError
   ? { code: error.code, tr: error.messages.tr, en: error.messages.en }
   : routeError('unexpected');
@@ -63,6 +74,13 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
   }));
   /** projectId → run. One live run per project. */
   const runs = new Map();
+
+  // Deleting an episode stops its plan run (no more provider calls) and drops its preview folder.
+  onProjectDeleted(workspace, id => {
+    const run = runs.get(id);
+    if (run?.status === 'running') { run.deleted = true; run.abort.abort(); }
+    if (preview?.dataDir) { try { fs.rmSync(path.join(preview.dataDir, 'content-factory', 'previews', id), { recursive: true, force: true }); } catch { /* best effort */ } }
+  });
 
   const prune = () => {
     const now = clock.now();
@@ -101,6 +119,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
       if (run.mode === 'critique') {
         const state = project.planState;
         const result = await critiquePlan({ format: state.formatId, plan: state.plan, provider: run.provider, lang: run.lang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
+        if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
         try {
           const saved = saveCritique(workspace, project.id, result, state.planRevision);
           run.planRevision = saved.planState.planRevision;
@@ -114,14 +133,21 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
           series: { title: project.seriesTitle, episodeNumber: project.episodeNumber },
           characters: seriesCharacters(workspace, project), signal: run.abort.signal,
         }, { ...tracked(run, deps), clock });
-        const saved = savePlanResult(workspace, project.id, result);
+        // Cancel wins over a result that arrived after it: nothing is saved.
+        if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
+        let saved;
+        try { saved = savePlanResult(workspace, project.id, result, project.planState?.planRevision ?? null); }
+        catch (error) {
+          if (error.code === 'CF_CONFLICT') { run.status = 'failed'; run.error = routeError('plan_conflict'); return; }
+          throw error;
+        }
         run.planRevision = saved.planState.planRevision;
         run.warnings = result.warnings;
       }
       run.status = 'done';
     } catch (error) {
       run.status = error?.code === 'aborted' ? 'cancelled' : 'failed';
-      run.error = planErrorBody(error);
+      run.error = run.deleted ? routeError('deleted') : planErrorBody(error);
       if (!(error instanceof PlanError)) console.warn(`[content-factory] plan run failed: ${error?.message ?? error}`);
     } finally {
       run.finishedAt = clock.now(); run.stage = null;
@@ -137,14 +163,14 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     prune();
     if (req.method === 'GET') {
       let project;
-      try { project = readProject(workspace, req.query?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+      try { project = readProject(workspace, req.query?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
       return res.status(200).json({ run: publicRun(runs.get(project?.id ?? req.query.projectId)) ?? null });
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
     const lang = factoryLanguage(workspace, req.body?.lang);
     const mode = req.body?.mode === 'critique' ? 'critique' : 'plan';
     let project;
-    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
     const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
     if (!project) return reject(404, 'not_found');
     if (mode === 'plan' && !resolveFormat(project.formatId)) return reject(400, 'free_mode');
@@ -178,9 +204,9 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     if (!user) return;
     const lang = factoryLanguage(workspace, req.body?.lang);
     const formatId = req.body?.formatId;
-    if (formatId != null && !resolveFormat(formatId)) return res.status(400).json({ error: lang === 'tr' ? 'Bilinmeyen format.' : 'Unknown format.' });
+    if (formatId != null && !resolveFormat(formatId)) return res.status(400).json({ error: ROUTE_MESSAGES.unknown_format[lang], code: 'unknown_format', messages: routeError('unknown_format') });
     let project = null;
-    if (req.body?.projectId != null) { try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); } }
+    if (req.body?.projectId != null) { try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); } }
     const provider = factoryProvider(workspace);
     // A closed request (the panel cancelled or closed) stops the CLI.
     const abort = new AbortController();
@@ -212,7 +238,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
     if (!preview) return reject(503, 'preview_unavailable');
     let project;
-    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
     if (!project) return reject(404, 'not_found');
     if (!project.planState?.plan) return reject(409, 'no_plan');
     try {
