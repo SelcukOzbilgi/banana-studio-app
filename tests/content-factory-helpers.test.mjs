@@ -101,11 +101,11 @@ test('episode labels and summaries', () => {
   assert.ok(summary.topicPreview.endsWith('…'));
 });
 
-test('step rail: setup is current; setup, plan, frames, video and audio are built', () => {
+test('step rail: setup is current; every step is built', () => {
   const views = stepViews(null, 'plan');
   assert.deepEqual(views.map(v => v.progress), ['current', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
   assert.equal(views.find(v => v.selected).id, 'plan');
-  assert.deepEqual([...IMPLEMENTED_STEPS], ['setup', 'plan', 'frames', 'video', 'audio']);
+  assert.deepEqual([...IMPLEMENTED_STEPS], ['setup', 'plan', 'frames', 'video', 'audio', 'montage', 'done']);
   assert.deepEqual(stepViews('video', 'setup').map(v => v.progress), ['done', 'done', 'done', 'current', 'todo', 'todo', 'todo']);
   assert.equal(nextStep('setup', -1), 'setup');
   assert.equal(nextStep('montage', 1), 'done');

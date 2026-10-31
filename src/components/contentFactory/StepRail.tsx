@@ -53,7 +53,7 @@ export function StepRail({ language, projectStep, viewing, onSelect, subtitle = 
         {marker(step)}
         <span className="min-w-0">
           <span className="block truncate">{t(language, `step.${step.id}`)}</span>
-          <span className="block truncate text-[10.5px] text-gray-600">{subtitle[step.id] ?? (step.implemented ? (step.progress === 'current' ? t(language, 'step.now') : '') : t(language, 'step.soon'))}</span>
+          <span className="block truncate text-[10.5px] text-gray-600">{subtitle[step.id] ?? (step.progress === 'current' ? t(language, 'step.now') : '')}</span>
         </span>
       </button>)}
       <div className="my-2 border-t border-white/[0.07]" />

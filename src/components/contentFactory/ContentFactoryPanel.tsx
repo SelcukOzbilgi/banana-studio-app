@@ -13,7 +13,7 @@ import { FOREIGN_TARGET_SELECTOR, TEXT_TARGET_SELECTOR, factoryKeyAction, type K
 import { useFactoryDraft } from './useFactoryDraft';
 import { StepRail } from './StepRail';
 import { SetupStep } from './SetupStep';
-import { EmptyStep, EpisodeInspector } from './EpisodeInspector';
+import { EpisodeInspector } from './EpisodeInspector';
 import { PersistentPreview, SceneStrip, usePreviewClock } from './PersistentPreview';
 import { PlanPreview } from './PlanPreview';
 import { WorksPicker } from './WorksPicker';
@@ -29,6 +29,10 @@ import { AudioStep } from './AudioStep';
 import { useMix } from './useMix';
 import { CartDialog } from './CartDialog';
 import { useCart, useProduction } from './useProduction';
+import { MontageStep } from './MontageStep';
+import { DoneStep } from './DoneStep';
+import { MontagePreview } from './MontagePreview';
+import { useMontage } from './useMontage';
 
 const BAR_FALLBACK_PX = 53;
 /** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
@@ -89,11 +93,16 @@ export default function ContentFactoryPanel() {
   const mix = useMix(projectId, language, planState?.plan ? planState.planRevision : null);
   const clipProgress = phaseProgress(production.view, 'video');
   const sound = soundProgress(mix.view);
-  const railSubtitle = stillProgress.total ? {
-    frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }),
+  // Montaj/Bitti (steps 6–7): the montage is read while one of them is open.
+  const montageOpen = viewing === 'montage' || viewing === 'done';
+  const montage = useMontage(projectId, language, montageOpen);
+  const renderCount = montage.view?.renders.length ?? 0;
+  const railSubtitle = stillProgress.total || renderCount ? {
+    ...(stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : {}),
     ...(clipProgress.total ? { video: t(language, 'video.railSub', { done: clipProgress.done, total: clipProgress.total }) }
       : editor.plan && !editor.plan.scenes.some(scene => scene.kind === 'video') ? { video: t(language, 'video.skipped') } : {}),
     ...(sound.total ? { audio: t(language, 'audio.railSub', { ready: sound.ready, total: sound.total }) } : {}),
+    ...(renderCount ? { montage: t(language, 'montage.railSub', { n: renderCount }) } : {}),
   } : undefined;
   const previewMediaKey = `${stillsKey(production.view)}#${clipsKey(production.view)}#${mixKey(mix.view)}`;
   const running = planRun.run?.status === 'running';
@@ -290,12 +299,21 @@ export default function ContentFactoryPanel() {
                         onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} />
                       : viewing === 'audio'
                         ? <AudioStep language={language} plan={editor.plan} mix={mix} onGoPlan={() => setViewing('plan')} />
-                        : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+                    : viewing === 'montage'
+                      ? <MontageStep language={language} montage={montage} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} onGoAudio={() => setViewing('audio')} onGoDone={() => setViewing('done')} />
+                      : viewing === 'done'
+                        ? <DoneStep language={language} projectId={projectId} montage={montage} suggestions={editor.plan?.nextEpisodeSuggestions ?? []}
+                          onGoMontage={() => setViewing('montage')} onGoPlan={() => setViewing('plan')}
+                          onOpenProject={project => { void draft.open(project.id); void refreshFactoryProjects(); setViewing(project.step === 'montage' ? 'montage' : project.planState ? 'plan' : 'setup'); }} />
+                        : null}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={previewMediaKey} clock={clock}
-            fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
+          {montageOpen && montage.view
+            ? <MontagePreview language={language} projectId={projectId} revision={montage.view.revision} mediaKey={previewMediaKey} clock={clock}
+              fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
+            : <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={previewMediaKey} clock={clock}
+              fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />}
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} cost={railCost} />
         </aside>
       </div>

@@ -35,9 +35,12 @@ function save(workspace, args) {
       workspace.put(STYLES, next.id, next);
       return next;
     }
-    if (listStyles(workspace).length >= STYLE_LIMITS.saved) throw failure('CF_LIMIT', 'Too many saved styles.');
+    const existing = listStyles(workspace);
+    if (existing.length >= STYLE_LIMITS.saved) throw failure('CF_LIMIT', 'Too many saved styles.');
     if (nameTaken(workspace, style.name)) throw failure('CF_CONFLICT', 'A style with this name already exists.');
-    const next = { ...style, id: `style_${randomUUID()}`, fit: null, schemaVersion: STYLE_SCHEMA_VERSION, createdAt: now, updatedAt: now };
+    // Newest first, even when two saves land in the same millisecond.
+    const stamp = Math.max(now, (existing[0]?.updatedAt ?? 0) + 1);
+    const next = { ...style, id: `style_${randomUUID()}`, fit: null, schemaVersion: STYLE_SCHEMA_VERSION, createdAt: stamp, updatedAt: stamp };
     workspace.put(STYLES, next.id, next);
     return next;
   });
