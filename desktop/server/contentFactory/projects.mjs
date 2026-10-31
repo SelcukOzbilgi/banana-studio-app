@@ -6,7 +6,7 @@
 // Slice 1 has no provider calls, keys or network here.
 import { randomUUID } from 'node:crypto';
 import {
-  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, sanitizeDraftPatch, summarizeProject,
+  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, sanitizeDraftPatch, summarizeProject, usesDraftStyle,
 } from '../../../src/lib/contentFactory/project.ts';
 import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
 import { updatePlan } from './planStore.mjs';
@@ -59,7 +59,7 @@ function create(workspace, args) {
       episodeNumber = Math.max(...episodes.map(row => row.episodeNumber)) + 1;
       draft = { ...draft, seriesTitle: episodes[0].seriesTitle };
     }
-    if (!draft.seriesTitle) draft = { ...draft, seriesTitle: findFormat(draft.formatId)?.title ?? 'Content Factory' };
+    if (!draft.seriesTitle) draft = { ...draft, seriesTitle: (usesDraftStyle(draft) ? draft.style.name : findFormat(draft.formatId)?.title) ?? 'Content Factory' };
     const now = Date.now();
     const project = { ...draft, id: randomUUID(), schemaVersion: PROJECT_SCHEMA_VERSION, seriesId, episodeNumber, step: 'setup', status: 'draft', createdAt: now, updatedAt: now, revision: 1 };
     workspace.put(PROJECTS, project.id, project);

@@ -151,6 +151,7 @@ test('plan route: a customised draft plans with its style, which is stored with 
   const routes = createContentFactoryRoutes({ workspace: store, runners: () => ({ runClaude: runner.run }), log: () => {} });
   const style = { ...preset(), name: 'Boğaz Düellosu · kopya', rows: { ...preset().rows, look: { text: 'Suluboya', locked: true } } };
   const project = ok('create_content_factory_project', { p_draft: { topic: 'Çay vs Kahve', styleMode: 'custom', style } });
+  assert.equal(project.seriesTitle, 'Boğaz Düellosu · kopya', 'a new series is named after its style');
   const started = await call(routes.routes['content-factory-plan'], 'POST', { projectId: project.id, lang: 'tr' });
   assert.equal(started.statusCode, 202);
   await routes.settled(project.id);
