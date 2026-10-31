@@ -90,7 +90,8 @@ export default function ContentFactoryPanel() {
   const sound = soundProgress(mix.view);
   const railSubtitle = stillProgress.total ? {
     frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }),
-    ...(clipProgress.total ? { video: t(language, 'video.railSub', { done: clipProgress.done, total: clipProgress.total }) } : {}),
+    ...(clipProgress.total ? { video: t(language, 'video.railSub', { done: clipProgress.done, total: clipProgress.total }) }
+      : editor.plan && !editor.plan.scenes.some(scene => scene.kind === 'video') ? { video: t(language, 'video.skipped') } : {}),
     ...(sound.total ? { audio: t(language, 'audio.railSub', { ready: sound.ready, total: sound.total }) } : {}),
   } : undefined;
   const previewMediaKey = `${stillsKey(production.view)}#${clipsKey(production.view)}#${mixKey(mix.view)}`;

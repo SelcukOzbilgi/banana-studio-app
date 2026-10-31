@@ -32,7 +32,7 @@ Sıra: kare, sahnedeki karakterlerin sayfaları **kilitli** olunca; klip, sahne 
 | Kalem | Fiyat | Kaynak |
 |---|---|---|
 | Karakter sayfası, sahne karesi | Kayıtlı Wiro kataloğunda `google/nano-banana-2-1` 1K satırı; yoksa ≈ $0,063 **doğrulanmamış** | `store.mjs` `factoryUnitPrices` → `wiroFixedPrice` |
-| Video klip (5 sn, 720p, Seedance 2.5) | ≈ $1,25 **doğrulanmamış** (katalogda video fiyatı yok) | `model.mjs` `DESIGN_PRICES` |
+| Video klip (Seedance 2.5, 720p) | 5 sn ≈ $1,25 **doğrulanmamış**, saniyeyle doğrusal (12 Video) | `model.mjs` `DESIGN_PRICES`, `av/clips.mjs` |
 | Ses | Uygulamada üretim yolu yok → sepette "girmeyenler" altında, onaylanamaz | `UNAVAILABLE_REASON.audio` |
 
 ## Adaptörler → uygulamanın mevcut yolları
@@ -41,7 +41,7 @@ Sıra: kare, sahnedeki karakterlerin sayfaları **kilitli** olunca; klip, sahne 
 |---|---|---|
 | `image` (`adapters.mjs` `createImageAdapter`) | `/api/openai-image-enqueue` işleyicisi (`api/openai-image-enqueue.ts:8`) → `enqueue_image_job` (`desktop/server/store.mjs:151`) → iş döngüsü (`desktop/server/main.mjs:50`) → `runImageJob` (`api/_lib/imageJobRunner.ts`) → Wiro (`api/_lib/wiro.ts` `requestWiroImage`) | Model `gemini-nano-banana-2.1`, sağlayıcı `wiro`, 1K. Referanslar: kilitli sayfalar yerel medya URL'si olarak (`personId`, `personName`); Wiro'ya multipart gider. Sonuç normal galeri satırıdır, bölüm klasöründe. İptal yalnız kuyrukta bekleyen (claim edilmemiş) işte mümkün. |
 | `video` (`createVideoAdapter`) | `main.mjs:66` sarmalı (yerel kareyi Wiro'ya yükler) → `api/seedance-video.ts:28/52` → `api/_lib/wiroVideo.ts:123/165` | `image_to_video`, Seedance 2.5, 720p, 9:16, 5 sn, `generateAudio: false`. Önce galeri satırı yazılır; rota satır başına tek Run gönderir. Wiro'ya gitmiş klip iptal edilemez. |
-| `audio` | yok | Ses adımı geldiğinde aynı arayüzle eklenir. |
+| `audio` | yok | Ses adımı kullanıcının dosyalarıyla çalışır, ücretsiz (12). |
 
 Adaptör arayüzü (sahteleri testlerde): `submit(job) → { status: accepted|rejected|deferred|unknown }`, `poll(job) → { status: running|done|failed|missing|unknown, asset?, actualUsd?, charged? }`, `cancel?(job) → { cancelled }`.
 
