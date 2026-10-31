@@ -12,6 +12,7 @@ import { createJobLoop } from './jobLoop.mjs';
 import { createWiroCatalog } from './wiroCatalog.mjs';
 import { createContentFactoryRoutes } from './contentFactory/routes.mjs';
 import { createFactoryProduction } from './contentFactory/generate/index.mjs';
+import { createMontageService } from './contentFactory/montage/service.mjs';
 import { createPreviewRegistry } from './contentFactory/hyperframes/preview.mjs';
 import { createHyperframesRuntime } from './contentFactory/hyperframes/runtime.mjs';
 import { wiroPost } from '../../api/_lib/wiro.ts';
@@ -62,6 +63,8 @@ routes['gemini-status']=async(req,res)=>{if(req.method==='GET')await claude.refr
 const hyperframes=createHyperframesRuntime({appDataDir:launch.dataDirectory});void hyperframes.cleanupOrphans().catch(()=>{});
 routes['content-factory/hyperframes-runtime']=hyperframes.route;const previews=createPreviewRegistry();
 Object.assign(routes,createContentFactoryRoutes({workspace,claudeLocator:claude,geminiHandler:geminiGenerate,preview:{previews,dataDir:launch.dataDirectory,runtimeScriptPath:()=>hyperframes.layout.runtimeScriptPath}}).routes);
+// Content Factory montage/finish: light timeline, local HyperFrames render, Studio, critic (Claude free, Gemini after a shown estimate).
+Object.assign(routes,createMontageService({workspace,dataDir:launch.dataDirectory,runtime:hyperframes,previews,claudeLocator:claude,geminiHandler:geminiGenerate}).routes);
 routes['wiro-models']=createWiroCatalog({workspace,post:(path,body)=>wiroPost(path,body)});
 routes['seedance-video']=async(req,res)=>{
  if(req.method==='POST'){
