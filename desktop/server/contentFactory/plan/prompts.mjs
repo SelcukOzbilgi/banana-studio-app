@@ -43,13 +43,15 @@ const bullets = list => list.map(item => `- ${item}`).join('\n');
 
 const sharedRules = (format, rules) => bullets([
   `Scene durations sum to exactly ${rules.totalSeconds} s (tolerance ±${rules.durationToleranceSec} s). Each scene is ${rules.sceneDurationSec.min}–${rules.sceneDurationSec.max} s, one decimal.`,
-  `${rules.sceneCount.min}–${rules.sceneCount.max} scenes, ids s01, s02, … in playback order; beatIndex points into the beats list.`,
-  `Mark ${rules.videoScenes.min}–${rules.videoScenes.max} scenes as kind "video" (aim for ${rules.videoScenes.preferred}). Choose the scenes where real motion matters most (clashes, hook). Video scenes are rendered by an image-to-video model whose first frame is that scene's still, so the videoPrompt describes motion from that frame. All other scenes are kind "still" with a motionIfStill the montage applies.`,
+  format.free
+    ? 'You choose the scene count and the tempo from the topic; ids s01, s02, … in playback order; beatIndex points into the beats list (several scenes may share a beat).'
+    : `${rules.sceneCount.min}–${rules.sceneCount.max} scenes, ids s01, s02, … in playback order; beatIndex points into the beats list.`,
+  `${format.free ? `You choose how many scenes are kind "video" (0 or more; about ${rules.videoScenes.preferred} is typical for this length).` : `Mark ${rules.videoScenes.min}–${rules.videoScenes.max} scenes as kind "video" (aim for ${rules.videoScenes.preferred}).`} Choose the scenes where real motion matters most (clashes, hook). Video scenes are rendered by an image-to-video model whose first frame is that scene's still, so the videoPrompt describes motion from that frame. All other scenes are kind "still" with a motionIfStill the montage applies.`,
   'kind "video" ⇒ videoPrompt filled, motionIfStill null. kind "still" ⇒ motionIfStill filled, videoPrompt null.',
   `Character consistency: every character has a lockedLook and ${rules.identityAnchors.min}–${rules.identityAnchors.max} identityAnchors. Scenes reference characters only by id in characterIds (max ${rules.charactersPerScene} per scene) and name them in imagePrompt by name; the orchestrator appends the anchors in code, so keep imagePrompt about action, pose, composition and setting.`,
   'imagePrompt never repeats the format stylePrompt or negativePrompt and never asks for text, letters, captions or logos.',
   `Narration fits its scene: at most ${rules.narrationWordsPerSec} words per second of the scene and ${rules.narrationMaxChars} characters. onScreenText ≤ ${rules.onScreenTextMaxChars} characters, hookText ≤ ${rules.hookTextMaxChars}.`,
-  'sfx only from the format sfxPalette. Every scene names at least one landmark in location.landmarksInFrame.',
+  (rules.landmarksPerScene?.min ?? 1) > 0 ? 'sfx only from the format sfxPalette. Every scene names at least one landmark in location.landmarksInFrame.' : 'sfx only from the format sfxPalette. location.landmarksInFrame lists key setting elements in frame (may be empty).',
   PRODUCTION_RULE,
   ...format.guidance,
 ]);
@@ -75,7 +77,9 @@ export function buildPlanPrompt({ format, rules, topic, lang, series, lockedChar
     cast,
     `## Series\nseries.title: ${series?.title ? JSON.stringify(series.title) : '(choose a fitting series name)'}\nepisode.number: ${series?.episodeNumber ?? 1}`,
     `## Topic\n<topic>\n${topic}\n</topic>`,
-    'Follow the format beats closely (one scene per beat is a good default; you may split a beat when pacing needs it). Fill audio with the music direction, BPM, drop times and narrator voice. Suggest up to 3 next episodes.',
+    format.free
+      ? `There is no format card: pick the scene count, tempo, hook and video scenes that serve this topic best in exactly ${rules.totalSeconds} s. Use the generic beats as a guide. Fill audio with the music direction, BPM, drop times and narrator voice. Suggest up to 3 next episodes.`
+      : 'Follow the format beats closely (one scene per beat is a good default; you may split a beat when pacing needs it). Fill audio with the music direction, BPM, drop times and narrator voice. Suggest up to 3 next episodes.',
   ].join('\n\n');
   return { system, user };
 }

@@ -2,9 +2,9 @@ import React, { useId } from 'react';
 import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
-import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type StyleMode } from '../../lib/contentFactory/project';
+import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
 import { formatSeconds, t } from '../../lib/contentFactory/i18n';
-import { Badge, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
+import { Badge, BlockerHint, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import { markAddedWords } from '../../lib/contentFactory/planReview';
 import { useFactoryProvider, type TopicEnhanceController } from './usePlanFlow';
 
@@ -15,18 +15,24 @@ interface SetupStepProps {
   showIssues: boolean;
   topicRef?: React.Ref<HTMLTextAreaElement>;
   enhance: TopicEnhanceController;
+  /** Focuses the topic field (the fix for a disabled Enhance). */
+  onFixTopic?: () => void;
 }
 
 /** Fork: step 1 of Content Factory (10 §2.2): the style explains itself, then
  * topic, length, budget, who writes the plan, critic and payment mode. */
-export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance }: SetupStepProps) {
+export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance, onFixTopic }: SetupStepProps) {
   const id = useId();
   const provider = useFactoryProvider();
   const format = findFormat(fields.formatId) ?? null;
   const shownFormat = format ?? BOGAZ_DUELLOSU;
-  const scenes = estimateSceneCount(fields.durationSec, format);
+  // A format card fixes the length; free mode uses the chosen one.
+  const durationSec = format ? format.totalSeconds : fields.durationSec;
+  const scenes = estimateSceneCount(durationSec, format);
+  const enhanceBlocker = fields.topic.trim() ? null : t(language, 'enhance.needsTopic');
   const topicMissing = showIssues && !fields.topic.trim();
-  const setMode = (styleMode: StyleMode) => onChange(styleMode === 'free' ? { styleMode, formatId: null } : { styleMode, formatId: fields.formatId ?? shownFormat.id });
+  const setMode = (styleMode: StyleMode) => onChange(styleMode === 'free' ? { styleMode, formatId: null }
+    : { styleMode, formatId: fields.formatId ?? shownFormat.id, durationSec: (findFormat(fields.formatId) ?? shownFormat).totalSeconds as DurationSec });
 
   return <div className="flex flex-col gap-5">
     {/* What a style is, in one line and one equation. */}
@@ -83,10 +89,11 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
             ? <button type="button" onClick={enhance.stop} className="flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-200">
               <Loader2 size={12} className="cf-spin" />{t(language, 'enhance.running')}<span className="text-gray-400">· {t(language, 'enhance.stop')}</span>
             </button>
-            : <button type="button" onClick={() => void enhance.run()} disabled={!fields.topic.trim()} title={t(language, 'enhance.hint')}
+            : <button type="button" onClick={() => void enhance.run()} disabled={!!enhanceBlocker} title={enhanceBlocker ?? t(language, 'enhance.hint')}
               className="cf-shimmer flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:cursor-not-allowed disabled:opacity-50">
               <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[10.5px] text-gray-400">⌘⇧E</kbd>
             </button>}
+          {enhance.status !== 'running' && <BlockerHint text={enhanceBlocker} onFix={onFixTopic} />}
           <EnhanceModelBadge slot="contentFactory" />
           {enhance.undoTopic !== null && <button type="button" onClick={enhance.undo} className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10.5px] text-gray-300 hover:bg-white/[0.05]"><Undo2 size={11} />{t(language, 'enhance.undo')}</button>}
           <span className="ml-auto text-[10px] tabular-nums text-gray-600">{t(language, 'setup.chars', { count: fields.topic.length, max: LIMITS.topic })}</span>
@@ -100,8 +107,9 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
     <section className="grid gap-4 sm:grid-cols-2">
       <div>
         <div className={LABEL_CLASS}>{t(language, 'setup.duration')}</div>
-        <Segmented label={t(language, 'setup.duration')} value={fields.durationSec} onChange={durationSec => onChange({ durationSec })}
-          options={DURATIONS.map(value => ({ value, label: formatSeconds(language, value) }))} />
+        <Segmented label={t(language, 'setup.duration')} value={durationSec} onChange={value => onChange({ durationSec: value })}
+          options={(format ? DURATIONS.filter(value => value === format.totalSeconds) : DURATIONS).map(value => ({ value, label: formatSeconds(language, value) }))} />
+        {format && <p className="mt-1.5 text-[10.5px] text-gray-400">{t(language, 'setup.durationFixed', { format: format.title, seconds: formatSeconds(language, format.totalSeconds) })}</p>}
         <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.durationHint', { count: scenes })}</p>
       </div>
       <div>

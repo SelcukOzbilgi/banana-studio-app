@@ -7,7 +7,7 @@ import {
 import { findFormat } from '../../lib/contentFactory/formats';
 import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
-import { FACTORY_LANGUAGES, t } from '../../lib/contentFactory/i18n';
+import { FACTORY_LANGUAGES, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import { FOREIGN_TARGET_SELECTOR, TEXT_TARGET_SELECTOR, factoryKeyAction, type KeyZone } from '../../lib/contentFactory/shortcutScope';
 import { useFactoryDraft } from './useFactoryDraft';
 import { StepRail } from './StepRail';
@@ -16,7 +16,7 @@ import { EmptyStep, EpisodeInspector } from './EpisodeInspector';
 import { PersistentPreview, SceneStrip, usePreviewClock } from './PersistentPreview';
 import { PlanPreview } from './PlanPreview';
 import { WorksPicker } from './WorksPicker';
-import { Segmented } from './ui';
+import { BlockerHint, Segmented } from './ui';
 import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
@@ -77,30 +77,37 @@ export default function ContentFactoryPanel() {
     return () => window.clearInterval(timer);
   }, [running]);
 
-  const previewDuration = editor.plan ? editor.plan.durationSec : draft.fields.durationSec;
-  const scenes = editor.plan ? planPreviewScenes(editor.plan) : previewScenes(format, draft.fields.durationSec);
+  // A format card fixes the length; free mode previews the chosen one.
+  const previewDuration = editor.plan ? editor.plan.durationSec : format ? format.totalSeconds : draft.fields.durationSec;
+  const scenes = editor.plan ? planPreviewScenes(editor.plan) : previewScenes(format, previewDuration);
   const clock = usePreviewClock(previewDuration);
 
-  // "Planı oluştur": needs a format and a topic; an unsaved draft is saved first.
-  const createBlocker = !format ? t(language, 'plan.needsFormat') : !draft.fields.topic.trim() ? t(language, 'plan.needsTopic') : null;
+  // "Planı oluştur": needs a topic (and, outside free mode, a format); an unsaved draft is saved first.
+  // Every disabled state has a visible reason; a reason with a fix links to it.
+  const freeMode = draft.fields.styleMode === 'free';
+  const blockerKey: MessageKey | null = draft.loading ? 'plan.blocked.loading'
+    : running ? 'plan.blocked.running'
+    : !draft.fields.topic.trim() ? 'plan.needsTopic'
+    : !format && !freeMode ? 'plan.needsFormat' : null;
+  const createBlocker = blockerKey ? t(language, blockerKey) : null;
   // The plan step's blocker hint is a link back to setup; a missing topic also focuses the topic field.
   const [focusTopic, setFocusTopic] = useState(0);
-  const fixBlocker = useCallback(() => {
-    setViewing('setup');
-    if (format && !draft.fields.topic.trim()) setFocusTopic(n => n + 1);
-  }, [format, draft.fields.topic]);
+  const fixTopic = useCallback(() => { setViewing('setup'); setFocusTopic(n => n + 1); }, []);
+  const fixBlocker = blockerKey === 'plan.needsTopic' ? fixTopic
+    : blockerKey === 'plan.needsFormat' ? () => setViewing('setup')
+    : blockerKey === 'plan.blocked.running' ? () => setViewing('plan') : null;
   useEffect(() => {
     if (focusTopic && viewing === 'setup') topicRef.current?.focus();
   }, [focusTopic, viewing]);
-  const canCreate = !createBlocker && !running;
+  const canCreate = !createBlocker;
   const createPlan = useCallback(async () => {
-    if (createBlocker || running) return;
+    if (createBlocker) return;
     if ((!draft.project || draft.dirty) && !await draft.save()) return;
     const project = draft.getProject();
     if (!project) return;
     setViewing('plan');
     await planRun.start(project.id, 'plan');
-  }, [createBlocker, running, draft, planRun]);
+  }, [createBlocker, draft, planRun]);
   const runCritic = useCallback(() => { if (projectId && !running) void planRun.start(projectId, 'critique'); }, [projectId, running, planRun]);
   const enhanceRef = useRef(enhance.run); enhanceRef.current = enhance.run;
 
@@ -198,6 +205,7 @@ export default function ContentFactoryPanel() {
           className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12.5px] text-violet-200 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
           <Save size={15} />{t(language, 'save.action')}<kbd className="font-mono text-[10.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
         </button>}
+        {createBlocker && !running && <BlockerHint text={createBlocker} onFix={fixBlocker} className="max-w-[220px] truncate" />}
         <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? undefined}
           className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500">
           {running ? <><Loader2 size={15} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}<ArrowRight size={15} /></>}
@@ -229,7 +237,7 @@ export default function ContentFactoryPanel() {
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
-                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} />
+                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} onFixTopic={fixTopic} />
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
                     <span className={`text-[11px] ${provider === 'gemini' ? 'text-amber-300/80' : 'text-gray-500'}`}>{t(language, provider === 'gemini' ? 'setup.footerPaid' : 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
@@ -239,13 +247,13 @@ export default function ContentFactoryPanel() {
                         className="flex h-10 items-center gap-1.5 rounded-xl bg-lime-300 px-4 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 disabled:cursor-not-allowed disabled:bg-gray-800/80 disabled:text-gray-500">{running ? t(language, 'plan.running') : t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>}
                     </div>
                   </div>
-                  {createBlocker && draft.fields.topic.trim() && <p className="mt-2 text-right text-[11px] text-gray-500">{createBlocker}</p>}
+                  {!planState && createBlocker && <p className="mt-2 text-right"><BlockerHint text={createBlocker} onFix={fixBlocker} /></p>}
                 </>
                 : viewing === 'plan'
                   ? <PlanStep language={language} state={planState} plan={editor.plan} onEdit={editor.edit} saveState={editor.saveState}
                     onReloadPlan={() => void draft.refreshProject().then(latest => { if (latest?.planState) editor.adopt(latest.planState); })}
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
-                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker}
+                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}

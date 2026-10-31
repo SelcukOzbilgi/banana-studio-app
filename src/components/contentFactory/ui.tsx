@@ -68,3 +68,11 @@ export function Badge({ tone, children }: { tone: 'ok' | 'warn' | 'info' | 'free
   } as const;
   return <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-px text-[10.5px] font-bold uppercase tracking-[0.04em] ${tones[tone]}`}>{children}</span>;
 }
+
+/** Why a button is disabled, shown next to it. With `onFix` it is a link to the fix. */
+export function BlockerHint({ text, onFix, className = '' }: { text: string | null; onFix?: (() => void) | null; className?: string }) {
+  if (!text) return null;
+  return onFix
+    ? <button type="button" onClick={onFix} className={`rounded-md px-1 text-[11px] text-violet-300 underline decoration-violet-400/40 underline-offset-2 hover:text-violet-200 hover:decoration-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 ${className}`}>{text}</button>
+    : <span role="status" className={`text-[11px] text-gray-500 ${className}`}>{text}</span>;
+}

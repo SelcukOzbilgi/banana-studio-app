@@ -61,3 +61,39 @@ export const topicAnswer = () => ({
   hookOptions: ['AVRUPA mı ASYA mı?', 'Boğaz kimin?', 'Tek rüzgâr kalır'],
   risks: [],
 });
+
+/**
+ * A valid free-mode ("stilsiz") plan: `count` equal scenes summing to
+ * `seconds`, the first `videos` of them video. Fake data only.
+ */
+export function freePlan({ seconds = 30, count = 7, videos = 0, lang = 'tr' } = {}) {
+  const motions = ['ken-burns-in', 'zoom-punch', 'parallax', 'shake'];
+  const base = Math.round((seconds / count) * 10) / 10;
+  const durations = Array.from({ length: count }, (_, i) => (i === count - 1 ? Math.round((seconds - base * (count - 1)) * 10) / 10 : base));
+  const mascot = (id, name, color) => ({ id, name, role: 'mascot', signatureColor: color, power: name, lockedLook: `Original cute ${name} cup mascot with a round face.`, identityAnchors: [`${name} steam curl`] });
+  return {
+    schemaVersion: 1, formatId: `free-${seconds}`, language: lang,
+    series: { title: 'İçecek Düelloları' },
+    episode: { number: 1, title: 'Çay vs Kahve', logline: 'İki maskot sabah masasında kozlarını paylaşır.' },
+    hookText: 'ÇAY mı KAHVE mi?', durationSec: seconds, aspectRatio: '9:16',
+    setting: { place: 'kahvaltı masası', timeOfDay: 'sabah', sides: [] },
+    characters: [mascot('char_cay', 'ÇAY', '#C0392B'), mascot('char_kahve', 'KAHVE', '#6F4E37')],
+    scenes: durations.map((durationSec, i) => ({
+      id: `s${String(i + 1).padStart(2, '0')}`, beatIndex: Math.min(i, 4), beat: `an ${i + 1}`, durationSec,
+      kind: i < videos ? 'video' : 'still',
+      shot: { size: 'medium', angle: 'eye level', camera: 'static' },
+      characterIds: ['char_cay', 'char_kahve'],
+      location: { zone: 'center', landmarksInFrame: [] },
+      imagePrompt: `Flat vector cartoon. Scene ${i + 1}: ÇAY and KAHVE face off on a breakfast table.`,
+      videoPrompt: i < videos ? 'The two mascots bump cups; faces stay stable.' : null,
+      motionIfStill: i < videos ? null : motions[i % motions.length],
+      speedRamp: null,
+      onScreenText: i === 0 ? 'ÇAY mı KAHVE mi?' : null,
+      narration: null,
+      sfx: ['pop'],
+      musicCue: null,
+    })),
+    audio: { bpm: 110, musicStyle: 'telifsiz neşeli ukulele', drops: [], voiceStyle: 'sıcak anlatıcı', mixNotes: 'kısa' },
+    nextEpisodeSuggestions: [],
+  };
+}

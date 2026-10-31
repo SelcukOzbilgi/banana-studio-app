@@ -8,7 +8,7 @@ import {
   type CritiqueFinding, type EpisodePlan, type PlanCharacter, type PlanRunView, type PlanScene, type PlanState, type SceneKind, type UnitPrices,
 } from '../../lib/contentFactory/planReview';
 import { CostMeter } from './CostMeter';
-import { Badge, CARD_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
+import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import type { PlanSaveState } from './usePlanFlow';
 
 const providerLabel = (language: FactoryLanguage, provider: string | null | undefined) => t(language, provider === 'gemini' ? 'provider.gemini' : 'provider.claude');
@@ -164,8 +164,9 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
         </div>
         <div className="flex flex-col items-end gap-2">
           <Switch checked={props.critic} onChange={props.onCritic} label={t(language, 'review.criticToggle')} description={t(language, 'review.criticToggleHint')} />
-          <button type="button" onClick={() => { if (window.confirm(t(language, 'plan.regenerateConfirm'))) props.onCreatePlan(); }} disabled={busy || !props.canCreate}
+          <button type="button" onClick={() => { if (window.confirm(t(language, 'plan.regenerateConfirm'))) props.onCreatePlan(); }} disabled={busy || !props.canCreate} title={props.createBlocker ?? undefined}
             className="flex h-8 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[11.5px] text-gray-300 hover:bg-white/[0.05] disabled:opacity-50"><RefreshCw size={13} />{t(language, 'plan.regenerate')}</button>
+          {!busy && <BlockerHint text={props.createBlocker} onFix={props.onFixBlocker} />}
         </div>
       </div>
       {(errors.length > 0 || state.run.warnings.length > 0) && <ul className="mt-2.5 flex flex-col gap-1 text-[11px]">

@@ -8,7 +8,7 @@ import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { createContentFactoryRoutes, factoryProvider } from '../desktop/server/contentFactory/routes.mjs';
 import { buildTopicEnhanceSchema, enhanceTopic, normalizeTopicEnhance } from '../desktop/server/contentFactory/topicEnhance.mjs';
 import { validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
-import { approveCritique, topicAnswer, validPlan } from './fixtures/content-factory-plan.mjs';
+import { approveCritique, freePlan, topicAnswer, validPlan } from './fixtures/content-factory-plan.mjs';
 
 // Fork: Content Factory plan endpoints with fake runners only. No CLI, no
 // Gemini, no network: every provider answer below is canned JSON.
@@ -108,18 +108,12 @@ test('plan: critic off on the project means one call; Gemini slot runs Gemini', 
   assert.equal(usageRows()[0].estimated_cost, null, 'Gemini cost is unknown here, never a made-up number');
 });
 
-test('plan: refuses unknown, free-mode and duplicate runs; GET with a bad id is 400', async () => {
+test('plan: refuses unknown and duplicate runs; GET with a bad id is 400', async () => {
   let release;
   const slow = fakeRunner({ plan: () => new Promise(resolve => { release = () => resolve({ text: JSON.stringify(validPlan()) }); }) });
   const api = setup({ claude: slow });
   assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: 'missing' })).statusCode, 404);
   assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: '../x' })).statusCode, 400);
-  const free = newProject({ styleMode: 'free', formatId: null });
-  const refused = await call(api['content-factory-plan'], 'POST', { projectId: free.id, lang: 'en' });
-  assert.equal(refused.statusCode, 400);
-  assert.equal(refused.body.code, 'free_mode');
-  assert.match(refused.body.error, /Free mode/);
-  assert.match(refused.body.messages.tr, /Stilsiz/);
 
   const project = newProject();
   assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: project.id })).statusCode, 202);
@@ -133,6 +127,26 @@ test('plan: refuses unknown, free-mode and duplicate runs; GET with a bad id is 
   await api.settled(project.id);
   assert.equal((await call(api['content-factory-plan'], 'GET', undefined, { projectId: '../x' })).statusCode, 400);
   assert.equal((await call(api['content-factory-plan'], 'PUT', {})).statusCode, 405);
+});
+
+test('plan: a free-mode (stilsiz) project plans with its chosen length', async () => {
+  const claude = fakeRunner({ plan: freePlan({ seconds: 45, count: 6 }) });
+  const api = setup({ claude });
+  const free = newProject({ styleMode: 'free', formatId: null, durationSec: 45, topic: 'Çay vs Kahve (maskot düellosu)' });
+  const started = await call(api['content-factory-plan'], 'POST', { projectId: free.id, lang: 'tr' });
+  assert.equal(started.statusCode, 202);
+  await api.settled(free.id);
+  const saved = ok('get_content_factory_project', { p_id: free.id });
+  assert.equal(saved.planState.formatId, 'free-45');
+  assert.equal(saved.planState.plan.durationSec, 45);
+  assert.equal(saved.planState.validation.ok, true, JSON.stringify(saved.planState.validation.errors));
+  assert.equal(saved.planState.format.totalSeconds, 45);
+  assert.deepEqual(claude.calls.map(c => c.step), ['plan', 'critic']);
+
+  // The critique-only pass works on the free plan too.
+  await call(api['content-factory-plan'], 'POST', { projectId: free.id, mode: 'critique' });
+  await api.settled(free.id);
+  assert.equal(ok('get_content_factory_project', { p_id: free.id }).planState.critique.verdict, 'approve');
 });
 
 test('cancel aborts the runner signal and leaves the project without a plan', async () => {

@@ -12,8 +12,8 @@ export function EpisodeInspector({ language, fields, project, cost }: { language
   const format = findFormat(fields.formatId) ?? null;
   const rows: [string, React.ReactNode][] = [
     [t(language, 'inspector.format'), format?.title ?? t(language, 'inspector.noFormat')],
-    [t(language, 'inspector.duration'), formatSeconds(language, fields.durationSec)],
-    [t(language, 'inspector.scenes'), `≈ ${estimateSceneCount(fields.durationSec, format)}`],
+    [t(language, 'inspector.duration'), formatSeconds(language, format?.totalSeconds ?? fields.durationSec)],
+    [t(language, 'inspector.scenes'), `≈ ${estimateSceneCount(format?.totalSeconds ?? fields.durationSec, format)}`],
     [t(language, 'inspector.critic'), t(language, fields.planner.critic ? 'inspector.on' : 'inspector.off')],
     [t(language, 'inspector.payment'), t(language, `setup.payment.${fields.paymentMode}` as const)],
     [t(language, 'inspector.budget'), fields.budgetCapUsd === null ? t(language, 'setup.budgetNone') : `$${fields.budgetCapUsd}`],

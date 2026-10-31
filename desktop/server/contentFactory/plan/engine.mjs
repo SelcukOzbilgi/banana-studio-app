@@ -8,7 +8,7 @@
 //        → critic (default on) → [revise once if any blocker/major finding]
 //        → validate (an invalid revision is discarded; the reviewed plan stays)
 
-import { resolveFormat } from './formats/index.mjs';
+import { freeFormatId, resolveFormat } from './formats/index.mjs';
 import { PLAN_LANGUAGES, buildCritiqueSchema, buildPlanSchema, effectiveRules, estimateCost, normalizePlan, validatePlan, validateSchema } from './schema.mjs';
 import { buildCriticPrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from './prompts.mjs';
 import { PlanError, stepParams } from './errors.mjs';
@@ -94,7 +94,7 @@ const criticOptions = (critic, provider) => {
 
 /**
  * @param {{
- *   format: string | object, topic: string, provider?: 'claude'|'gemini',
+ *   format: string | object | null, durationSec?: 15|30|45|60, topic: string, provider?: 'claude'|'gemini',
  *   critic?: boolean | { enabled?: boolean, provider?: 'claude'|'gemini' },
  *   lang?: 'tr'|'en', series?: { title?: string, episodeNumber?: number },
  *   characters?: object[], videoScenes?: { min?: number, max?: number, preferred?: number },
@@ -111,7 +111,8 @@ const criticOptions = (critic, provider) => {
 export async function generatePlan(input = {}, deps = {}) {
   const lang = input.lang ?? 'tr';
   if (!PLAN_LANGUAGES.includes(lang)) throw new PlanError('unknown_language', { lang });
-  const format = resolveFormat(input.format);
+  // `format: null` (stilsiz) plans with the free card for the chosen length.
+  const format = resolveFormat(input.format ?? freeFormatId(input.durationSec));
   if (!format) throw new PlanError('unknown_format', { format: typeof input.format === 'string' ? input.format : input.format?.id ?? '?' }, { lang });
   const topic = typeof input.topic === 'string' ? input.topic.trim() : '';
   if (!topic) throw new PlanError('empty_topic', {}, { lang });
@@ -239,7 +240,8 @@ export async function generatePlan(input = {}, deps = {}) {
 export async function critiquePlan(input = {}, deps = {}) {
   const lang = input.lang ?? 'tr';
   if (!PLAN_LANGUAGES.includes(lang)) throw new PlanError('unknown_language', { lang });
-  const format = resolveFormat(input.format);
+  // `format: null` (stilsiz) plans with the free card for the chosen length.
+  const format = resolveFormat(input.format ?? freeFormatId(input.durationSec));
   if (!format) throw new PlanError('unknown_format', { format: typeof input.format === 'string' ? input.format : input.format?.id ?? '?' }, { lang });
   const provider = input.provider ?? DEFAULT_PLAN_PROVIDER;
   if (!PLAN_PROVIDERS.includes(provider)) throw new PlanError('unknown_provider', { provider }, { lang });

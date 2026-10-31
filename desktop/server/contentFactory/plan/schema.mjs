@@ -50,7 +50,9 @@ export function buildPlanSchema(format, { lang } = {}) {
     characterIds: arr(str(), `Ids from characters[] visible in this scene, at most ${r.charactersPerScene}.`),
     location: obj({
       zone: enumOf(format.zones),
-      landmarksInFrame: arr(str(), 'Recognisable landmarks visible in frame; at least one.', true),
+      landmarksInFrame: (r.landmarksPerScene?.min ?? 1) > 0
+        ? arr(str(), 'Recognisable landmarks visible in frame; at least one.', true)
+        : arr(str(), 'Key setting elements visible in frame; may be empty.'),
     }),
     imagePrompt: str('English. Scene content only: subjects, action, composition, light. Do NOT repeat the format style prompt or negative prompt. Never ask for text, letters or logos.'),
     videoPrompt: nullable(str('English. Required when kind is "video", otherwise null. Motion from the first frame (= this scene image): action, camera move, speed, what stays stable.')),
@@ -95,7 +97,7 @@ export function buildPlanSchema(format, { lang } = {}) {
           landmarks: arr(str(), undefined, true),
         }), 'One side per fighter.'),
       }),
-      characters: arr(character, `${r.characters.min}–${r.characters.max} characters, all original.`, true),
+      characters: arr(character, `${r.characters.min}–${r.characters.max} characters, all original.`, r.characters.min > 0),
       scenes: arr(scene, `${r.sceneCount.min}–${r.sceneCount.max} scenes in playback order.`, true),
       audio: obj({
         bpm: num('Music tempo.'),
@@ -302,6 +304,8 @@ export function normalizePlan(input, format, { lang, videoScenes, lockedCharacte
     plan.scenes.forEach((s, i) => {
       if (s.kind === 'video' && s.motionIfStill != null) { s.motionIfStill = null; fixes.push({ path: `scenes[${i}].motionIfStill`, en: 'cleared on a video scene', tr: 'video sahnesinde temizlendi' }); }
       if (s.kind === 'still' && s.videoPrompt != null) { s.videoPrompt = null; fixes.push({ path: `scenes[${i}].videoPrompt`, en: 'cleared on a still scene', tr: 'durağan sahnede temizlendi' }); }
+      // Free mode has only a few generic beats; an out-of-range index is clamped, not an error.
+      if (format.free && Number.isInteger(s.beatIndex) && (s.beatIndex < 0 || s.beatIndex >= format.card.beats.length)) s.beatIndex = Math.min(Math.max(s.beatIndex, 0), format.card.beats.length - 1);
       if (s.kind === 'still' && s.motionIfStill == null) {
         const previous = plan.scenes[i - 1]?.motionIfStill;
         s.motionIfStill = format.motionIfStill.find(m => m !== previous) ?? format.motionIfStill[0];

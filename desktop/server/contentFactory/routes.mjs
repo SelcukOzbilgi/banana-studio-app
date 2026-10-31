@@ -13,7 +13,7 @@ import path from 'node:path';
 import { requireUser } from '../auth.mjs';
 import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
 import { PlanError, critiquePlan, generatePlan } from './plan/engine.mjs';
-import { resolveFormat } from './plan/formats/index.mjs';
+import { planFormatId, resolveFormat } from './plan/formats/index.mjs';
 import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from './plan/providers.mjs';
 import { readProject, reviewVideoScenes, saveCritique, savePlanResult, seriesCharacters } from './planStore.mjs';
 import { onProjectDeleted } from './projects.mjs';
@@ -29,7 +29,6 @@ const MAX_RUNNING = 2;
 
 const ROUTE_MESSAGES = {
   not_found: { tr: 'Taslak bulunamadı. Önce kaydet.', en: 'Draft not found. Save it first.' },
-  free_mode: { tr: 'Stilsiz modda plan motoru henüz yok; bir format seç.', en: 'Free mode has no plan engine yet; pick a format.' },
   running: { tr: 'Bu bölüm için plan zaten yazılıyor.', en: 'A plan is already being written for this episode.' },
   busy: { tr: 'Aynı anda en fazla iki plan yazılabilir. Birinin bitmesini bekle.', en: 'At most two plans run at once. Wait for one to finish.' },
   no_plan: { tr: 'Eleştirilecek bir plan yok.', en: 'There is no plan to critique.' },
@@ -129,7 +128,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
         }
       } else {
         const result = await generatePlan({
-          format: project.formatId, topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
+          format: planFormatId(project), topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
           series: { title: project.seriesTitle, episodeNumber: project.episodeNumber },
           characters: seriesCharacters(workspace, project), signal: run.abort.signal,
         }, { ...tracked(run, deps), clock });
@@ -173,7 +172,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
     const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
     if (!project) return reject(404, 'not_found');
-    if (mode === 'plan' && !resolveFormat(project.formatId)) return reject(400, 'free_mode');
+    if (mode === 'plan' && !resolveFormat(planFormatId(project))) return reject(400, 'unknown_format');
     if (mode === 'critique' && !project.planState?.plan) return reject(409, 'no_plan');
     if (runs.get(project.id)?.status === 'running') return reject(409, 'running');
     if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNNING) return reject(429, 'busy');
