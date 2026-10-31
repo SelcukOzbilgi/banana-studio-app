@@ -80,11 +80,21 @@ type CartStatus = 'closed' | 'loading' | 'ready' | 'approving';
  * action opens the dialog for its own step. The server prices every line and
  * records the approval; the dialog only shows and confirms.
  */
+/** Sepet extras per episode for this app session: they survive closing the panel and switching episodes. */
+const savedExtras = new Map<string, ReadonlyMap<string, string | null>>();
+
 export function useCart(projectId: string | null, language: FactoryLanguage, onApproved: (view: ProductionView) => void) {
   const [status, setStatus] = useState<CartStatus>('closed');
   const [quote, setQuote] = useState<CartQuote | null>(null);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
-  const [extras, setExtras] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [extras, setExtrasState] = useState<ReadonlyMap<string, string | null>>(() => (projectId && savedExtras.get(projectId)) || new Map());
+  const projectRef = useRef(projectId); projectRef.current = projectId;
+  const setExtras = useCallback((change: (current: ReadonlyMap<string, string | null>) => ReadonlyMap<string, string | null>) => setExtrasState(current => {
+    const next = change(current);
+    const id = projectRef.current;
+    if (id) { if (next.size) savedExtras.set(id, next); else savedExtras.delete(id); }
+    return next;
+  }), []);
   const [error, setError] = useState<string | null>(null);
   const [overAck, setOverAck] = useState(false);
   /** Paused-at-cap mode: an extra approval for these items instead of a new cart. */
@@ -92,7 +102,7 @@ export function useCart(projectId: string | null, language: FactoryLanguage, onA
   const request = useRef<CartRequest>({});
   const approved = useRef(onApproved); approved.current = onApproved;
 
-  useEffect(() => { setStatus('closed'); setQuote(null); setExtras(new Map()); setResume(null); }, [projectId]);
+  useEffect(() => { setStatus('closed'); setQuote(null); setExtrasState((projectId && savedExtras.get(projectId)) || new Map()); setResume(null); }, [projectId]);
 
   const open = useCallback(async (next: CartRequest = {}) => {
     if (!projectId) return;

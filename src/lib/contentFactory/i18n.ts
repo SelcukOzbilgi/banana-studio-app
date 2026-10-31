@@ -14,7 +14,7 @@ const TR = {
   'launcher.planDone': 'Plan hazır',
   'launcher.planFailed': 'Plan yazılamadı',
   'launcher.running': '{count} iş üretiliyor',
-  'launcher.waiting': '{count} iş onay bekliyor',
+  'launcher.waiting': '{count} iş seni bekliyor',
   'launcher.error': '{count} iş hata verdi',
   'launcher.done': 'Bölüm bitti',
 
@@ -197,6 +197,7 @@ const TR = {
   'setup.durationFixed': '{format} formatı süreyi {seconds} olarak sabitler; farklı süre için Stilsiz (serbest) seç.',
   'plan.running': 'Plan yazılıyor…',
   'plan.regenerate': 'Planı yeniden yaz',
+  'plan.regenerateBusy': '{count} onaylı iş sürüyor ya da sırada. Plan yeniden yazılırsa henüz gönderilmemiş olanlar iptal edilir (ücret alınmaz); gönderilmiş olanlar biter ama eski plana ait kalır. Devam edilsin mi?',
   'plan.regenerateConfirm': 'Mevcut plan ve üzerindeki düzenlemeler yenisiyle değişir. Devam edilsin mi?',
   'plan.startError': 'Plan başlatılamadı.',
 
@@ -413,6 +414,12 @@ const TR = {
   'frames.addToCart': 'Sepete ekle · {price}',
   'frames.inCart': 'Sepette · çıkar',
   'frames.retry': 'Tekrar dene',
+  'frames.err.not_authorized': 'Bu denemeyi kapsayan kayıtlı bir onay yok; hiçbir şey gönderilmedi.',
+  'frames.err.not_in_plan': 'Bu öğe artık planda yok; hiçbir şey gönderilmedi.',
+  'frames.err.plan_changed': 'Plan onaydan sonra yeniden yazıldı; bu iş gönderilmedi, ücret alınmadı.',
+  'frames.err.not_sent': 'Sağlayıcıda istek hiç oluşmadı; ücret alınmadı.',
+  'frames.err.interrupted': 'Uygulama bu istek gönderilirken kapandı. Durumu kontrol ediliyor; asla yeniden gönderilmez.',
+  'frames.err.unconfirmed_timeout': 'Wiro bu isteği hiç onaylamadı ve görev kimliği kaydedilmedi. Ücret alınmış olabilir; yeniden denemeden önce Wiro kullanımını kontrol et.',
   'frames.cancel': 'İptal et',
   'frames.cancelSent': 'Gönderildi; artık iptal edilemez, ücret kesilebilir.',
   'frames.versions': 'Sürümler',
@@ -668,6 +675,8 @@ const TR = {
   'montage.critic.cancel': 'Vazgeç',
   'montage.critic.noGemini': 'Gemini API anahtarı yok; anahtarlara ekle.',
   'montage.critic.busy': 'Eleştirmen çalışıyor.',
+  'montage.critic.noClaude': 'Claude CLI bulunamadı; Claude Code\'u kurup oturum aç.',
+  'montage.retry': 'Yeniden dene',
   'montage.critic.running': 'Eleştirmen okuyor…',
   'montage.critic.stop': 'Durdur',
   'montage.critic.stale': 'eski montaj',
@@ -715,6 +724,7 @@ const TR = {
   'done.renders': 'Renderlar',
   'done.notSavedReveal': 'Finder kaydedilmiş videoyu gösterir; önce galeriye kaydet.',
   'done.folderNote': 'Galeride seri klasörü › bölüm klasörü',
+  'done.newerFinal': 'Kaydedilenden yeni bir son render var. Kaydedersen bölümün videosu bu olur.',
   'cost.fromProduction': 'Harcanan gerçek ücret · kalan plandan tahmin',
 } as const;
 
@@ -728,7 +738,7 @@ const EN: Record<MessageKey, string> = {
   'launcher.planDone': 'Plan ready',
   'launcher.planFailed': 'Plan failed',
   'launcher.running': '{count} jobs generating',
-  'launcher.waiting': '{count} jobs need approval',
+  'launcher.waiting': '{count} jobs wait for you',
   'launcher.error': '{count} jobs failed',
   'launcher.done': 'Episode finished',
 
@@ -911,6 +921,7 @@ const EN: Record<MessageKey, string> = {
   'setup.durationFixed': 'The {format} format fixes the length at {seconds}; pick No style (free) for another length.',
   'plan.running': 'Writing the plan…',
   'plan.regenerate': 'Rewrite plan',
+  'plan.regenerateBusy': '{count} approved jobs are running or queued. If the plan is rewritten, the ones not sent yet are cancelled (nothing is charged); sent ones finish but belong to the old plan. Continue?',
   'plan.regenerateConfirm': 'The current plan and its edits are replaced by the new one. Continue?',
   'plan.startError': 'The plan could not start.',
 
@@ -1127,6 +1138,12 @@ const EN: Record<MessageKey, string> = {
   'frames.addToCart': 'Add to cart · {price}',
   'frames.inCart': 'In cart · remove',
   'frames.retry': 'Try again',
+  'frames.err.not_authorized': 'No recorded approval covers this attempt; nothing was sent.',
+  'frames.err.not_in_plan': 'This item is no longer in the plan; nothing was sent.',
+  'frames.err.plan_changed': 'The plan was rewritten after this was approved; it was not sent and nothing was charged.',
+  'frames.err.not_sent': 'The provider request was never created; nothing was charged.',
+  'frames.err.interrupted': 'The app stopped while this request was being sent. It is being checked and is never sent again.',
+  'frames.err.unconfirmed_timeout': 'Wiro never confirmed this request and no task id was saved. It may have been charged; check Wiro usage before trying again.',
   'frames.cancel': 'Cancel',
   'frames.cancelSent': 'Already sent; it can no longer be cancelled and may be billed.',
   'frames.versions': 'Versions',
@@ -1382,6 +1399,8 @@ const EN: Record<MessageKey, string> = {
   'montage.critic.cancel': 'Cancel',
   'montage.critic.noGemini': 'No Gemini API key; add it in the keys.',
   'montage.critic.busy': 'The critic is running.',
+  'montage.critic.noClaude': 'The Claude CLI was not found; install Claude Code and sign in.',
+  'montage.retry': 'Try again',
   'montage.critic.running': 'The critic is reading…',
   'montage.critic.stop': 'Stop',
   'montage.critic.stale': 'older montage',
@@ -1429,6 +1448,7 @@ const EN: Record<MessageKey, string> = {
   'done.renders': 'Renders',
   'done.notSavedReveal': 'Finder shows the saved video; save it to the gallery first.',
   'done.folderNote': 'In the gallery: series folder › episode folder',
+  'done.newerFinal': 'There is a final render newer than the saved one. Saving it makes it the episode\'s video.',
   'cost.fromProduction': 'Spent is the actual charge · remaining is estimated from the plan',
 };
 

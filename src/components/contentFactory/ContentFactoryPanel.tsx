@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, Save, X } from 'lucide-react';
 import './factory.css';
 import {
-  closeContentFactory, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
+  closeContentFactory, getFactoryUiState, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
 } from '../../services/contentFactoryService';
 import { draftFormatCard } from '../../lib/contentFactory/styles';
 import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
@@ -22,7 +22,7 @@ import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
 import { nextStep, reachedStep } from '../../lib/contentFactory/steps';
-import { clipsKey, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { clipsKey, isBusy, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
 import { mixKey, soundProgress } from '../../lib/contentFactory/mix';
 import { FramesStep } from './FramesStep';
 import { VideoStep } from './VideoStep';
@@ -146,12 +146,15 @@ export default function ContentFactoryPanel() {
   const canCreate = !createBlocker;
   const createPlan = useCallback(async () => {
     if (createBlocker) return;
+    // Rewriting the plan cancels approved jobs not sent yet (the server never sends them against the new plan): ask first.
+    const approvedJobs = planState ? (production.view?.items ?? []).filter(isBusy).length : 0;
+    if (approvedJobs && !window.confirm(t(language, 'plan.regenerateBusy', { count: approvedJobs }))) return;
     if ((!draft.project || draft.dirty) && !await draft.save()) return;
     const project = draft.getProject();
     if (!project) return;
     setViewing('plan');
     await planRun.start(project.id, 'plan');
-  }, [createBlocker, draft, planRun]);
+  }, [createBlocker, draft, planRun, planState, production.view, language]);
   const runCritic = useCallback(() => { if (projectId && !running) void planRun.start(projectId, 'critique'); }, [projectId, running, planRun]);
   const enhanceRef = useRef(enhance.run); enhanceRef.current = enhance.run;
 
@@ -166,7 +169,13 @@ export default function ContentFactoryPanel() {
   useEffect(() => {
     void loadFactorySettings();
     void refreshFactoryProjects();
-    if (ui.focusProjectId) void draft.open(ui.focusProjectId);
+    // Reopening lands on the episode's real step (or the launcher's job step), not always on Kurulum.
+    const focusId = ui.focusProjectId, focusStep = ui.focusStep;
+    if (focusId) void draft.open(focusId).then(ok => {
+      if (!ok) return;
+      const summary = getFactoryUiState().projects?.find(project => project.id === focusId);
+      setViewing(focusStep ?? summary?.step ?? draft.getProject()?.step ?? 'setup');
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

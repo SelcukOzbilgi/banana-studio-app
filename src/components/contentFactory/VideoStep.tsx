@@ -48,7 +48,8 @@ export function VideoStep({ language, projectId, plan, motions, production, cart
   const openCart = () => void cart.open({ phases: ['video'], items: mode === 'cart' ? videoExtras : [] });
   const request = (item: ProductionItem | undefined, prompt: string | null) => {
     if (!item) return;
-    if (mode === 'cart') { if (cart.extras.has(item.id)) cart.removeExtra(item.id); else cart.addExtra(item.id, prompt); return; }
+    // Sepet: no prompt snapshot; the approval reads the plan's prompt as it is then (a later edit is never dropped).
+    if (mode === 'cart') { if (cart.extras.has(item.id)) cart.removeExtra(item.id); else cart.addExtra(item.id, null); return; }
     if (prompt) cart.addExtra(item.id, prompt);
     void cart.open({ items: [item.id], phases: [] });
   };

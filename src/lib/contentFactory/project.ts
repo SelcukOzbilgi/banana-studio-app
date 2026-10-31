@@ -72,7 +72,7 @@ export interface ProjectSummary {
   status: 'draft';
   updatedAt: number;
   /** Paid jobs of this episode (launcher states); absent on summaries built from a bare draft. */
-  activity?: { running: number; waiting: number; failed: number };
+  activity?: { running: number; waiting: number; failed: number; blocked?: number; focus?: FactoryStepId | null };
 }
 
 export type DraftPatch = Partial<DraftFields>;

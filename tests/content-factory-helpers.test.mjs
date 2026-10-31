@@ -113,7 +113,7 @@ test('step rail: setup is current; every step is built', () => {
 });
 
 test('launcher counts drafts and picks the latest', () => {
-  assert.deepEqual(launcherView(null), { tone: 'idle', draftCount: 0, latest: null, count: 0 });
+  assert.deepEqual(launcherView(null), { tone: 'idle', draftCount: 0, latest: null, count: 0, target: null, targetStep: null });
   const a = { id: 'a', status: 'draft', updatedAt: 1 }, b = { id: 'b', status: 'draft', updatedAt: 5 };
   const view = launcherView([a, b]);
   assert.equal(view.draftCount, 2);
@@ -133,8 +133,25 @@ test('launcher states: planning, waiting at the cap, error, running, done', () =
     'still:s2': { attempts: [{ status: 'paused_budget' }] },
     'still:s3': { attempts: [{ status: 'failed' }] },
     'still:s4': { attempts: [{ status: 'done' }] },
-  } }), { running: 1, waiting: 1, failed: 1 });
-  assert.deepEqual(productionActivity(null), { running: 0, waiting: 0, failed: 0 });
+  } }), { running: 1, waiting: 1, failed: 1, blocked: 0, focus: 'frames' });
+  assert.deepEqual(productionActivity(null), { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null });
+});
+
+test('launcher: jobs held for a sheet lock are not "running", and a click opens the episode on that step', () => {
+  const activity = productionActivity({ items: {
+    'char:c1': { attempts: [{ status: 'done' }] },
+    'still:s1': { attempts: [{ status: 'queued', waitReason: 'needs_locked_sheet' }] },
+    'video:s2': { attempts: [{ status: 'queued', waitReason: 'needs_locked_still' }] },
+  } });
+  assert.deepEqual(activity, { running: 0, waiting: 0, failed: 0, blocked: 2, focus: 'frames' });
+  const p = (id, updatedAt, extra) => ({ id, status: 'draft', updatedAt, step: 'frames', ...extra });
+  const view = launcherView([p('a', 9, {}), p('b', 2, { activity })]);
+  assert.deepEqual([view.tone, view.count, view.target.id, view.targetStep], ['waiting', 2, 'b', 'frames']);
+  // While something really runs, the spinner wins; the held jobs follow once it is done.
+  const busy = launcherView([p('b', 2, { activity: { ...activity, running: 1 } })]);
+  assert.deepEqual([busy.tone, busy.count, busy.targetStep], ['running', 1, null]);
+  const paused = launcherView([p('c', 1, { activity: { running: 0, waiting: 1, failed: 0, blocked: 0, focus: 'video' } }), p('d', 5, {})]);
+  assert.deepEqual([paused.target.id, paused.targetStep], ['c', 'video']);
 });
 
 test('the rail follows real progress: plan, every still, every clip', () => {

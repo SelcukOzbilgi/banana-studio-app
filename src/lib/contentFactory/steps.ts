@@ -77,37 +77,57 @@ export function recordProgress(project: { step?: unknown; planState?: unknown; p
   };
 }
 
-/** Paid work of one episode as the launcher shows it: sent or approved jobs, jobs stopped at the budget cap, failures. */
-export interface ProjectActivity { running: number; waiting: number; failed: number }
+/**
+ * Paid work of one episode as the launcher shows it: sent or approved jobs
+ * (running), jobs stopped at the budget cap (waiting), failures, and approved
+ * jobs that cannot move until the user locks a character sheet or a still
+ * (blocked: nothing will be sent, so they are not "running"). `focus` is the
+ * step where the job that needs the user sits (Kareler or Video).
+ */
+export interface ProjectActivity { running: number; waiting: number; failed: number; blocked: number; focus: FactoryStepId | null }
+const stepOfItem = (itemId: string): FactoryStepId => (itemId.startsWith('video:') ? 'video' : 'frames');
 export function productionActivity(production: unknown): ProjectActivity {
-  const items = isRecord(production) && isRecord(production.items) ? Object.values(production.items) : [];
-  const out = { running: 0, waiting: 0, failed: 0 };
-  for (const item of items) {
+  const items = isRecord(production) && isRecord(production.items) ? Object.entries(production.items) : [];
+  const out: ProjectActivity = { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null };
+  let focusRank = 0;
+  const attention = (itemId: string, rank: number) => { if (rank > focusRank) { focusRank = rank; out.focus = stepOfItem(itemId); } };
+  for (const [itemId, item] of items) {
     const attempts = attemptsOf(item);
     const latest = attempts[attempts.length - 1];
     if (!latest) continue;
-    if (latest.status === 'paused_budget') out.waiting += 1;
+    if (latest.status === 'paused_budget') { out.waiting += 1; attention(itemId, 3); }
+    else if (latest.status === 'queued' && typeof latest.waitReason === 'string' && latest.waitReason.startsWith('needs_locked')) { out.blocked += 1; attention(itemId, 1); }
     else if (['queued', 'submitting', 'running', 'unknown'].includes(String(latest.status))) out.running += 1;
-    else if (latest.status === 'failed') out.failed += 1;
+    else if (latest.status === 'failed') { out.failed += 1; attention(itemId, 2); }
   }
   return out;
 }
 
 /** The six launcher states from the v2 design (10 §2.1). */
 export type LauncherTone = 'idle' | 'planning' | 'running' | 'waiting' | 'error' | 'done';
-export interface LauncherView { tone: LauncherTone; draftCount: number; latest: ProjectSummary | null; count: number }
+export interface LauncherView {
+  tone: LauncherTone; draftCount: number; latest: ProjectSummary | null; count: number;
+  /** The episode a click opens: the one whose jobs the launcher reports (else none: the panel resumes as before). */
+  target: ProjectSummary | null;
+  /** The step to open it on (where the job needing the user is), or null for its own step. */
+  targetStep: FactoryStepId | null;
+}
 
 /**
  * planning (a plan is being written) > waiting (a job stopped at the budget cap
  * needs an extra approval) > error (a job failed) > running (approved jobs in
- * flight) > done (the latest episode is finished) > idle.
+ * flight) > waiting for a lock (approved jobs held until the user locks a sheet
+ * or still) > done (the latest episode is finished) > idle.
  */
 export function launcherView(projects: readonly ProjectSummary[] | null, planning = false): LauncherView {
   const drafts = (projects ?? []).filter(project => project.status === 'draft');
   const latest = drafts.reduce<ProjectSummary | null>((best, project) => !best || project.updatedAt > best.updatedAt ? project : best, null);
-  const total = (key: keyof ProjectActivity) => drafts.reduce((sum, project) => sum + (project.activity?.[key] ?? 0), 0);
-  const [running, waiting, failed] = [total('running'), total('waiting'), total('failed')];
-  const tone: LauncherTone = planning ? 'planning' : waiting ? 'waiting' : failed ? 'error' : running ? 'running' : latest?.step === 'done' ? 'done' : 'idle';
-  const count = tone === 'waiting' ? waiting : tone === 'error' ? failed : tone === 'running' ? running : 0;
-  return { tone, draftCount: drafts.length, latest, count };
+  const of = (project: ProjectSummary, key: 'running' | 'waiting' | 'failed' | 'blocked') => project.activity?.[key] ?? 0;
+  const total = (key: 'running' | 'waiting' | 'failed' | 'blocked') => drafts.reduce((sum, project) => sum + of(project, key), 0);
+  const [running, waiting, failed, blocked] = [total('running'), total('waiting'), total('failed'), total('blocked')];
+  const tone: LauncherTone = planning ? 'planning' : waiting ? 'waiting' : failed ? 'error' : running ? 'running' : blocked ? 'waiting' : latest?.step === 'done' ? 'done' : 'idle';
+  const count = tone === 'waiting' ? waiting + blocked : tone === 'error' ? failed : tone === 'running' ? running : 0;
+  const key = tone === 'waiting' ? (waiting ? 'waiting' : 'blocked') : tone === 'error' ? 'failed' : tone === 'running' ? 'running' : null;
+  const target = key ? drafts.filter(project => of(project, key) > 0).reduce<ProjectSummary | null>((best, project) => !best || project.updatedAt > best.updatedAt ? project : best, null) : null;
+  return { tone, draftCount: drafts.length, latest, count, target, targetStep: key && key !== 'running' ? target?.activity?.focus ?? null : null };
 }

@@ -37,14 +37,16 @@ export function ContentFactoryLauncher() {
   const language = ui.language;
   const planning = ui.open ? null : ui.planning?.status === 'cancelled' ? null : ui.planning?.status ?? null;
   const view = launcherView(ui.projects, planning === 'running');
-  // Paid jobs keep moving with the panel closed: refresh the list while any runs or waits.
-  const jobsActive = !ui.open && (view.tone === 'running' || view.tone === 'waiting');
+  // Paid jobs keep moving with the panel closed: refresh the list while any run.
+  // Paused or lock-blocked jobs only move after the user acts in the panel, so only running ones are polled.
+  const jobsActive = !ui.open && view.tone === 'running';
   useEffect(() => {
     if (!jobsActive) return;
     const timer = window.setInterval(() => { void refreshFactoryProjects(); }, LAUNCHER_POLL_MS * 2);
     return () => window.clearInterval(timer);
   }, [jobsActive]);
   const jobTone = ui.open ? null : view.tone;
+  // A click on a job state opens that job's episode, on the step where it waits for the user.
   const tone = planning === 'running' || jobTone === 'running' ? 'border-violet-400/40 bg-violet-500/[0.12] text-violet-200 hover:bg-violet-500/[0.18]'
     : planning === 'failed' || jobTone === 'waiting' || jobTone === 'error' ? 'border-amber-300/40 bg-amber-400/[0.08] text-amber-200 hover:bg-amber-400/[0.14]'
     : ui.open ? 'border-lime-300/50 bg-lime-400/[0.16] text-lime-200' : 'border-lime-300/[0.28] bg-lime-400/[0.07] text-lime-300 hover:bg-lime-400/[0.13]';
@@ -58,7 +60,7 @@ export function ContentFactoryLauncher() {
   const ok = planning === 'done' || jobTone === 'done';
   return <button type="button" data-cf-launcher="" aria-pressed={ui.open} aria-label={status ? `${t(language, 'launcher.open')} · ${status}` : t(language, 'launcher.open')}
     title={view.latest ? `${view.latest.title} · ${view.latest.topicPreview}` : t(language, 'launcher.open')}
-    onClick={() => openContentFactory()}
+    onClick={() => openContentFactory(view.target?.id ?? null, view.targetStep)}
     className={`cf-launcher flex items-center gap-2 rounded-lg border px-3 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-300/50 ${tone}`}>
     {spinning ? <Loader2 size={14} className="cf-spin" aria-hidden="true" /> : <Clapperboard size={14} aria-hidden="true" />}
     <span>{t(language, 'launcher.label')}</span>

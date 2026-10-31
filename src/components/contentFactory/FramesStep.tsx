@@ -62,7 +62,8 @@ export function FramesStep({ language, projectId, plan, production, cart, onEdit
   const price = (kind: 'image' | 'video') => view ? `${view.unitPrices[kind].verified ? '' : '≈ '}${formatUsd(language, view.unitPrices[kind].usd)}` : '';
   /** Regenerate / generate one item: into the cart (Sepet) or straight to its own approval (Adım adım). */
   const request = (item: ProductionItem, prompt: string | null = null) => {
-    if (mode === 'cart') { if (cart.extras.has(item.id)) cart.removeExtra(item.id); else cart.addExtra(item.id, prompt); return; }
+    // Sepet: no prompt snapshot; the approval reads the plan's prompt as it is then (a later edit is never dropped).
+    if (mode === 'cart') { if (cart.extras.has(item.id)) cart.removeExtra(item.id); else cart.addExtra(item.id, null); return; }
     if (prompt) cart.addExtra(item.id, prompt);
     void cart.open({ items: [item.id], phases: [] });
   };
@@ -167,6 +168,13 @@ export function Thumb({ url, state, ratio, language }: { url: string | null; sta
   </span>;
 }
 
+/** The core's own fixed errors in the panel language; a provider's message is shown as it came. */
+const CORE_ERRORS: Record<string, MessageKey> = {
+  not_authorized: 'frames.err.not_authorized', not_in_plan: 'frames.err.not_in_plan', plan_changed: 'frames.err.plan_changed',
+  not_sent: 'frames.err.not_sent', interrupted: 'frames.err.interrupted', unconfirmed_timeout: 'frames.err.unconfirmed_timeout',
+};
+const attemptErrorText = (language: FactoryLanguage, error: { code: string; message: string }) => (CORE_ERRORS[error.code] ? t(language, CORE_ERRORS[error.code]) : error.message);
+
 /** Status line under an item: wait reason, error, cost (estimate → actual) and whether a failure was charged. */
 export function ItemStatus({ language, item }: { language: FactoryLanguage; item: ProductionItem | undefined }) {
   const latest = latestAttempt(item);
@@ -176,7 +184,7 @@ export function ItemStatus({ language, item }: { language: FactoryLanguage; item
     : shown ? `≈ ${formatUsd(language, shown.estimateUsd)}` : null;
   return <div className="space-y-0.5 text-[10.5px] leading-snug">
     {latest.waitReason && ['queued', 'paused_budget'].includes(latest.status) && <p className="text-gray-400">{t(language, `frames.wait.${latest.waitReason}` as MessageKey)}</p>}
-    {latest.error && ['failed', 'unknown'].includes(latest.status) && <p className="text-red-300/90">{latest.error.message}{latest.status === 'failed' && <span className="text-gray-500"> · {t(language, latest.charged === false ? 'frames.notCharged' : 'frames.chargeUnknown')}</span>}</p>}
+    {latest.error && ['failed', 'unknown', 'cancelled'].includes(latest.status) && <p className={latest.status === 'cancelled' ? 'text-gray-400' : 'text-red-300/90'}>{attemptErrorText(language, latest.error)}{latest.status === 'failed' && <span className="text-gray-500"> · {t(language, latest.charged === false ? 'frames.notCharged' : 'frames.chargeUnknown')}</span>}</p>}
     {cost && <p className="tabular-nums text-gray-500">v{shown!.n} · {cost}{item?.stale && <span className="ml-1 text-amber-300/80">· {t(language, 'frames.stale')}</span>}</p>}
   </div>;
 }

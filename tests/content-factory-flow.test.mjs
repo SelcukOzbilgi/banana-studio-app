@@ -121,7 +121,7 @@ test('smoke: setup → plan → frames → video → audio → montage → done 
   assert.ok(video.sent.every(job => job.durationSec >= 5), 'clips keep the model minimum');
   project = read(id);
   assert.equal(reachedStep(recordProgress(project)), 'audio', 'every clip → the rail moves to Ses');
-  assert.deepEqual(productionActivity(project.production), { running: 0, waiting: 0, failed: 0 });
+  assert.deepEqual(productionActivity(project.production), { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null });
   const view = (await call(production, 'GET', { projectId: id })).body.production;
   assert.ok(view.budget.spentUsd > 0 && view.budget.spentUsd <= 10, 'spent stays under the cap');
 
@@ -172,7 +172,7 @@ test('smoke: setup → plan → frames → video → audio → montage → done 
   assert.equal(project.step, 'done');
   const summary = rpc('list_content_factory_projects').find(row => row.id === id);
   assert.equal(summary.step, 'done', 'the works list and launcher see the finished episode');
-  assert.deepEqual(summary.activity, { running: 0, waiting: 0, failed: 0 });
+  assert.deepEqual(summary.activity, { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null });
   const videos = (store.execute({ table: 'generations', op: 'select', columns: '*' }, true).data ?? []).filter(row => row.type === 'video' && row.storage_path === answer.body.final.storagePath);
   assert.equal(videos.length, 1, 'one gallery row for the finished episode');
 });

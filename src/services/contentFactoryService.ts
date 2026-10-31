@@ -3,7 +3,7 @@
  * a provider or the network, and no key ever passes through the WebView. */
 import { useSyncExternalStore } from 'react';
 import { supabase } from './authService';
-import type { DraftFields, DraftPatch, FactoryProject, ProjectSummary } from '../lib/contentFactory/project';
+import type { DraftFields, DraftPatch, FactoryProject, FactoryStepId, ProjectSummary } from '../lib/contentFactory/project';
 import type { FactoryLanguage } from '../lib/contentFactory/formats';
 import { DEFAULT_FACTORY_LANGUAGE, isFactoryLanguage } from '../lib/contentFactory/i18n';
 
@@ -41,10 +41,12 @@ export interface FactoryUiState {
   projects: ProjectSummary[] | null;
   /** Project to open next time the panel mounts (resume). */
   focusProjectId: string | null;
+  /** Step to show the focused project on (the launcher's job that needs the user); null: the project's own step. */
+  focusStep: FactoryStepId | null;
   /** Plan run the launcher follows while the panel is closed (10 §2.1 "Plan yazılıyor"), and how the last one ended. */
   planning: { projectId: string; status: 'running' | 'done' | 'failed' | 'cancelled' } | null;
 }
-let state: FactoryUiState = { open: false, language: DEFAULT_FACTORY_LANGUAGE, projects: null, focusProjectId: null, planning: null };
+let state: FactoryUiState = { open: false, language: DEFAULT_FACTORY_LANGUAGE, projects: null, focusProjectId: null, focusStep: null, planning: null };
 const listeners = new Set<() => void>();
 const update = (next: Partial<FactoryUiState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -52,8 +54,8 @@ const snapshot = () => state;
 export const getFactoryUiState = snapshot;
 export const useFactoryUi = (): FactoryUiState => useSyncExternalStore(subscribe, snapshot, snapshot);
 
-export const openContentFactory = (projectId: string | null = null) => update({
-  open: true, focusProjectId: projectId ?? state.planning?.projectId ?? state.focusProjectId,
+export const openContentFactory = (projectId: string | null = null, step: FactoryStepId | null = null) => update({
+  open: true, focusProjectId: projectId ?? state.planning?.projectId ?? state.focusProjectId, focusStep: projectId ? step : null,
   // Opening the panel shows a finished run's outcome there; the launcher returns to idle.
   planning: state.planning?.status === 'running' ? state.planning : null,
 });

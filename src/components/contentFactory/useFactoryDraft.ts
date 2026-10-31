@@ -108,7 +108,7 @@ export function useFactoryDraft() {
     try {
       const loaded = await getFactoryProject(id);
       if (!loaded) { setError('CF_NOT_FOUND'); void refreshFactoryProjects(); return false; }
-      setProject(loaded); setFields(pickDraftFields(loaded)); setSeriesForNew(null);
+      projectRef.current = loaded; setProject(loaded); setFields(pickDraftFields(loaded)); setSeriesForNew(null);
       setSaveState('idle'); setError(null); setShowIssues(false); setFocusProject(loaded.id);
       return true;
     } catch (reason) { setError(factoryErrorCode(reason)); return false; }
