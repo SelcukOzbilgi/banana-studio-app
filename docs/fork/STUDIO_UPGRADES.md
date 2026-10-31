@@ -53,6 +53,13 @@ Ayrıntı: `WIRO_PLAN.md` → "Aşama 2 — video (yapıldı)".
 
 Not: Google API ile "Latest" en çok 500 video tarayabiliyordu; Apify yolunda kanal başına en yeni 50 normal video gelir (maliyet sınırı, `APIFY_CHANNEL_VIDEOS`). Kanal araması video aramasıyla yapılır; ilk videonun kanalı döner.
 
+## 6. Enhance model rozeti
+
+- Dal: `efe/enhance-model-switch`. Ana istem panelindeki ve galeri düzenleyicisindeki Enhance düğmesinin yanında Claude/Gemini logolu rozet (`src/components/EnhanceModelBadge.tsx`). Her yer kendi seçimini tutar (`composer`, `galleryEditor`); AI ayarlarındaki genel metin modelinden bağımsızdır, Brainstorm ve varyasyonlar genel modeli kullanmaya devam eder.
+- Seçenekler `src/lib/prompts/enhanceModel.ts`: Claude Opus 5.5 (`claude-cli`, abonelik, varsayılan) ve Gemini 3.8 Flash (`gemini`, AI Studio anahtarı). Enhance seçilen rotaya sabitlenir; rota yoksa ücretli bir yedeğe düşmez; hata mesajı rozetten diğer modeli seçmeyi önerir.
+- Saklama: yerel SQLite `settings.enhanceTextModels` (`get_enhance_text_models` / `save_enhance_text_model`, `desktop/server/store.mjs`); `localStorage` yalnız önbellek. Kayıt hatası menüde görünür, seçim o oturumda yine uygulanır.
+- Erişilebilirlik: tetikleyici Enhance çalışırken `aria-disabled` (odaklanabilir kalır), menü `menuitemradio` + ok/Home/End/Escape/Tab; kullanılamayan seçenek odaklanabilir ve nedenini okutur. Durum metinleri `role="menu"` dışında `role="status"` `aria-live="polite"` bölgesinde. Saf mantık `src/components/enhanceModelBadgeState.ts`.
+
 ## Testler
 
-`tests/prompt-craft.test.mjs`, `tests/style-lock.test.mjs`, `tests/wiro-video.test.mjs`, `tests/apify-youtube.test.mjs`, ayrıca `tests/wiro-provider.test.mjs` içinde style lock + Türkçe harflerin Wiro Run istemine ulaştığı uçtan uca test. Tüm ağ çağrıları sahte; ücretli Wiro/Apify çağrısı yok.
+`tests/prompt-craft.test.mjs`, `tests/style-lock.test.mjs`, `tests/enhance-model.test.mjs`, `tests/enhance-model-badge.test.mjs` (DOM ortamı yok; rozetin saf yardımcıları ve kaynak bağlantısı test edilir), `tests/wiro-video.test.mjs`, `tests/apify-youtube.test.mjs`, ayrıca `tests/wiro-provider.test.mjs` içinde style lock + Türkçe harflerin Wiro Run istemine ulaştığı uçtan uca test. Tüm ağ çağrıları sahte; ücretli Wiro/Apify çağrısı yok.
