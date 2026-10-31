@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Content Factory — arayüz taslağı</title>
+<style>
+  /* Banana Studio jetonları (src: tailwind.config.js, index.html, PromptComposerUI.tsx, WorkspaceBar.tsx) */
+  .bs {
+    --bg: #0d1117; --panel: #161b22; --pop: #1c2128; --prompt: #121821; --card: #121923;
+    --line: rgba(255,255,255,.07); --line2: rgba(255,255,255,.10); --g700: #374151; --g800: #1f2937;
+    --t: #ffffff; --t2: #e5e7eb; --t3: #d1d5db; --t4: #9ca3af; --t5: #6b7280; --t6: #4b5563;
+    --v300: #c4b5fd; --v400: #a78bfa; --v500: #8b5cf6; --v600: #7c3aed; --vbg: rgba(139,92,246,.15);
+    --lime1: #a3e635; --lime2: #bef264; --amber: #fcd34d; --amberbg: rgba(245,158,11,.12);
+    --red: #f87171; --emer: #6ee7b7; --cyan: #22d3ee; --cyanbg: rgba(6,182,212,.14);
+    --poyraz: #2FE6D8; --lodos: #FF7A1A; --golge: #B48CFF;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--t2); font-size: 12px; line-height: 1.45; -webkit-font-smoothing: antialiased;
+  }
+  .bs *, .bs *::before, .bs *::after { box-sizing: border-box; }
+  .wrap { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  /* Ekran kutusu: kendi zemini, 16px iç boşluk, köşeli */
+  .screen { background: var(--bg); padding: 16px; border-radius: 0; border: 1px solid #1b2230; overflow: hidden; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--v400); margin-bottom: 10px; }
+  .tag b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 999px; background: var(--vbg); color: var(--v300); letter-spacing: 0; }
+  .note { margin-top: 10px; font-size: 11px; color: var(--t5); }
+
+  /* Ortak parçalar */
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { justify-content: space-between; }
+  .wrapflex { flex-wrap: wrap; }
+  .muted { color: var(--t4); } .dim { color: var(--t5); } .faint { color: var(--t6); }
+  .h { color: var(--t); font-weight: 600; }
+  .h2 { color: var(--t); font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 7px 11px; color: var(--t3); background: transparent; border: 1px solid transparent; font: inherit; white-space: nowrap; }
+  .btn.ghost:hover, .btn.ghost.hover { background: rgba(255,255,255,.05); }
+  .btn.line { border-color: var(--line2); background: rgba(255,255,255,.02); }
+  .btn.violet { border-color: rgba(167,139,250,.2); background: rgba(139,92,246,.10); color: var(--v300); }
+  .btn.lime { border: 1px solid rgba(190,242,100,.4); background: linear-gradient(90deg, var(--lime1), var(--lime2)); color: #000; font-weight: 700; border-radius: 12px; padding: 0 16px; height: 40px; box-shadow: 0 10px 28px rgba(132,204,22,.18); }
+  .btn.off { background: rgba(31,41,55,.8); color: var(--t6); border-color: rgba(255,255,255,.05); box-shadow: none; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px; font-size: 11px; border: 1px solid var(--line2); background: rgba(255,255,255,.03); color: var(--t3); white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex: none; }
+  .badge { display: inline-flex; align-items: center; border-radius: 6px; padding: 1px 6px; font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .b-video { background: var(--cyanbg); color: #67e8f9; border: 1px solid rgba(34,211,238,.25); }
+  .b-still { background: rgba(255,255,255,.04); color: var(--t4); border: 1px solid var(--line2); }
+  .b-ok { background: rgba(16,185,129,.12); color: var(--emer); }
+  .b-warn { background: var(--amberbg); color: var(--amber); }
+  .ico { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .input { border-radius: 16px; border: 1px solid rgba(255,255,255,.06); background: rgba(0,0,0,.15); padding: 10px 12px; color: var(--t2); }
+  .input.focus { border-color: rgba(167,139,250,.25); background: rgba(0,0,0,.2); }
+  .lbl { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--t5); margin-bottom: 6px; }
+
+  /* Factory iskeleti */
+  .fhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .stepper { display: flex; gap: 4px; margin: 10px 0 14px; overflow: hidden; flex-wrap: wrap; }
+  .step { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 999px; font-size: 11px; color: var(--t5); border: 1px solid transparent; }
+  .step i { font-style: normal; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 999px; font-size: 9.5px; font-weight: 700; background: var(--g800); color: var(--t4); }
+  .step.done { color: var(--t3); } .step.done i { background: rgba(16,185,129,.15); color: var(--emer); }
+  .step.now { color: var(--v300); background: var(--vbg); border-color: rgba(167,139,250,.25); } .step.now i { background: var(--v600); color: #fff; }
+  .split { display: grid; grid-template-columns: minmax(0,1fr) 196px; gap: 12px; align-items: start; }
+  @media (max-width: 600px) { .split { grid-template-columns: minmax(0,1fr); } }
+
+  /* Maliyet göstergesi */
+  .cost { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .cost .big { font-size: 20px; font-weight: 700; color: var(--t); letter-spacing: -.02em; }
+  .bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--g800); margin: 8px 0 10px; }
+  .bar span { display: block; height: 100%; }
+  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 11px; }
+  .kv .dim { white-space: nowrap; }
+
+  /* 1. Üst çubuk */
+  .wbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); background: var(--bg); padding: 8px 4px 10px; flex-wrap: wrap; }
+  .newbtn { position: relative; border-color: rgba(190,242,100,.28); background: rgba(163,230,53,.08); color: var(--lime2); box-shadow: 0 0 0 3px rgba(163,230,53,.07); }
+  .pill { position: absolute; top: -7px; right: -6px; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 999px; background: var(--amber); color: #111; }
+  .callout { margin-top: 10px; display: flex; gap: 10px; align-items: flex-start; font-size: 11px; color: var(--t4); }
+  .callout .arrow { color: var(--lime2); font-weight: 700; }
+  .gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin-top: 12px; opacity: .55; }
+  .folder { position: relative; height: 56px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); overflow: hidden; padding: 8px 10px; font-size: 11px; color: var(--t3); }
+  .folder::after { content: ""; position: absolute; inset: 0 0 0 54%; background: linear-gradient(135deg, #3b1d5e, #0e4a57 60%, #7a2e0e); opacity: .55; }
+  .tile { height: 56px; border-radius: 8px; background: linear-gradient(160deg, #1f2937, #111827); }
+
+  /* 2. Kurulum */
+  .styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stylecard { position: relative; border-radius: 12px; border: 1px solid var(--line2); background: var(--card); overflow: hidden; }
+  .stylecard.sel { border-color: rgba(167,139,250,.6); box-shadow: 0 0 0 3px rgba(139,92,246,.15); }
+  .stylecard .cover { height: 92px; position: relative; background:
+      linear-gradient(180deg, rgba(0,0,0,0) 40%, rgba(13,17,23,.9)),
+      linear-gradient(115deg, rgba(47,230,216,.45) 0 38%, transparent 38.5% 61.5%, rgba(255,122,26,.5) 62%),
+      linear-gradient(180deg, #c2185b 0%, #ff7043 45%, #1a2a4a 70%, #0b1226 100%); }
+  .stylecard .cover::before { content: ""; position: absolute; left: 8%; right: 8%; top: 46%; height: 2px; background: rgba(255,255,255,.55); box-shadow: 0 -10px 0 -0.5px rgba(255,255,255,.18); }
+  .stylecard .cover::after { content: "VS"; position: absolute; left: 50%; top: 34%; transform: translateX(-50%); font-weight: 900; font-size: 18px; color: #fff; text-shadow: 0 0 12px rgba(255,255,255,.6); letter-spacing: .04em; }
+  .stylecard .body { padding: 8px 10px 10px; }
+  .stylecard.soon { opacity: .5; border-style: dashed; display: grid; place-items: center; min-height: 150px; text-align: center; color: var(--t4); padding: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 10px; padding: 2px; background: rgba(0,0,0,.15); }
+  .seg span { padding: 5px 12px; border-radius: 8px; color: var(--t4); font-size: 11px; }
+  .seg span.on { background: var(--vbg); color: var(--v300); font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+
+  /* 3. Plan */
+  .strip { display: flex; height: 26px; border-radius: 8px; overflow: hidden; gap: 2px; margin: 8px 0 4px; position: relative; }
+  .strip span { display: grid; place-items: center; font-size: 9.5px; color: var(--t4); background: #1a2230; }
+  .strip span.v { background: rgba(6,182,212,.18); color: #67e8f9; box-shadow: inset 0 0 0 1px rgba(34,211,238,.35); }
+  .strip span.sel { box-shadow: inset 0 0 0 2px var(--v400); color: #fff; }
+  .ticks { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--t6); }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .scene { display: grid; grid-template-columns: 26px 40px minmax(0,1fr) auto; gap: 8px; align-items: start; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .scene:first-child { border-top: 0; }
+  .scene .no { font-weight: 700; color: var(--t5); font-variant-numeric: tabular-nums; padding-top: 1px; }
+  .scene .dur { font-variant-numeric: tabular-nums; color: var(--t3); padding-top: 1px; }
+  .scene .txt { min-width: 0; }
+  .scene .ost { color: var(--t); font-weight: 600; }
+  .scene .vo { color: var(--t4); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scene.open { background: rgba(139,92,246,.06); border-radius: 10px; border-top-color: transparent; box-shadow: inset 0 0 0 1px rgba(167,139,250,.22); }
+  .scene .acts { display: flex; gap: 2px; color: var(--t5); }
+  .prompt { margin-top: 6px; font-size: 11px; color: var(--t4); background: rgba(0,0,0,.2); border: 1px solid rgba(255,255,255,.06); border-radius: 10px; padding: 8px 10px; }
+  .lm { display: inline-block; font-size: 10px; color: var(--t5); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin: 4px 4px 0 0; }
+
+  /* 4. İlerleme + onay */
+  .progress { position: relative; }
+  .pstep { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 7px 0; }
+  .pstep .st { width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .st.ok { background: rgba(16,185,129,.15); color: var(--emer); }
+  .st.run { background: var(--vbg); color: var(--v300); box-shadow: 0 0 0 3px rgba(139,92,246,.12); }
+  .st.wait { background: var(--amberbg); color: var(--amber); }
+  .st.idle { background: var(--g800); color: var(--t6); }
+  .meter { height: 4px; border-radius: 999px; background: var(--g800); overflow: hidden; margin-top: 4px; }
+  .meter span { display: block; height: 100%; background: var(--v500); }
+  .thumbs { display: grid; grid-template-columns: repeat(12, minmax(0,1fr)); gap: 3px; margin-top: 6px; }
+  .thumbs span { aspect-ratio: 9/16; border-radius: 4px; background: linear-gradient(170deg, #ad1457, #ff8a50 50%, #13203d); position: relative; }
+  .thumbs span.q { background: #1a2230; }
+  .thumbs span.r { background: linear-gradient(170deg, #2a1f4d, #1a2230); box-shadow: inset 0 0 0 1px rgba(167,139,250,.5); }
+  .thumbs span.ok::after { content: "✓"; position: absolute; right: 1px; bottom: 0; font-size: 8px; color: var(--emer); font-weight: 700; }
+  .resume { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: var(--amberbg); border: 1px solid rgba(251,191,36,.28); color: var(--amber); border-radius: 12px; padding: 8px 10px; margin-bottom: 12px; font-size: 11px; }
+  .dialog-scrim { margin-top: 14px; padding: 14px; background: rgba(0,0,0,.6); border-radius: 0; }
+  .dialog { max-width: 470px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line2); border-radius: 16px; padding: 16px; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+  .table { width: 100%; border-collapse: collapse; font-size: 11px; margin: 10px 0; }
+  .table td { padding: 6px 0; border-top: 1px solid var(--line); vertical-align: middle; }
+  .table td.n { color: var(--t5); width: 32px; font-weight: 700; }
+  .table td.r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .frame { width: 24px; aspect-ratio: 9/16; border-radius: 3px; display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .warn { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; color: var(--amber); background: var(--amberbg); border-radius: 10px; padding: 7px 9px; margin: 8px 0 12px; }
+
+  /* 5. Montaj */
+  .montage { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 12px; align-items: start; }
+  @media (max-width: 520px) { .montage { grid-template-columns: minmax(0,1fr); } .phone { margin: 0 auto; } }
+  .phone { width: 150px; aspect-ratio: 9/16; border-radius: 12px; position: relative; overflow: hidden; border: 1px solid var(--line2);
+    background:
+      radial-gradient(circle at 50% 46%, rgba(255,255,255,.9) 0 3%, rgba(255,255,255,0) 9%),
+      radial-gradient(circle at 42% 46%, rgba(47,230,216,.85) 0 6%, transparent 18%),
+      radial-gradient(circle at 58% 46%, rgba(255,122,26,.9) 0 6%, transparent 18%),
+      linear-gradient(180deg, #880e4f 0%, #e64a19 38%, #ff8a65 48%, #1b2a4e 58%, #070d1c 100%); }
+  .phone::before { content: ""; position: absolute; left: -10%; right: -10%; top: 40%; height: 1.5px; background: rgba(255,255,255,.6); box-shadow: 0 6px 0 -0.3px rgba(255,255,255,.25); transform: rotate(-4deg); }
+  .phone .hook { position: absolute; left: 6px; right: 14%; top: 20%; text-align: center; color: #fff; font-weight: 900; font-size: 17px; line-height: 1.02; letter-spacing: -.01em; text-transform: none;
+    -webkit-text-stroke: 1px #000; paint-order: stroke fill; text-shadow: 0 2px 0 #000, 0 0 8px rgba(0,0,0,.5); }
+  .phone .hook .a { color: var(--poyraz); } .phone .hook .b { color: var(--lodos); }
+  .phone .cap { position: absolute; left: 8px; right: 16%; bottom: 23%; text-align: center; font-size: 9px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+  .phone .cap em { font-style: normal; color: var(--lime2); }
+  .phone .safe { position: absolute; right: 0; top: 0; bottom: 0; width: 15%; background: repeating-linear-gradient(45deg, rgba(255,255,255,.06) 0 4px, transparent 4px 8px); }
+  .phone .safeb { position: absolute; left: 0; right: 0; bottom: 0; height: 20%; background: repeating-linear-gradient(45deg, rgba(255,255,255,.06) 0 4px, transparent 4px 8px); }
+  .phone .tc { position: absolute; left: 6px; bottom: 6px; font-size: 9px; color: #fff; background: rgba(0,0,0,.55); border-radius: 4px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+  .opt { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .insp { padding: 10px; }
+  .field { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 11px; }
+  .field:first-of-type { border-top: 0; }
+  .val { color: var(--t); background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 3px 8px; font-variant-numeric: tabular-nums; }
+  .tl { margin-top: 12px; background: var(--prompt); border: 1px solid var(--line); border-radius: 12px; padding: 10px; position: relative; }
+  .ruler { display: flex; justify-content: space-between; font-size: 9px; color: var(--t6); padding-left: 64px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .track { display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 6px; align-items: center; margin: 4px 0; }
+  .track .name { font-size: 10px; color: var(--t5); text-align: right; }
+  .lane { position: relative; height: 22px; border-radius: 6px; background: rgba(255,255,255,.025);
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.035) 0 1px, transparent 1px calc(100% / 70)); }
+  .blk { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; font-size: 9px; color: var(--t3); display: flex; align-items: center; padding: 0 4px; overflow: hidden; white-space: nowrap; background: #243044; border: 1px solid rgba(255,255,255,.06); }
+  .blk.v { background: rgba(6,182,212,.22); border-color: rgba(34,211,238,.4); color: #a5f3fc; }
+  .blk.t { background: rgba(255,255,255,.08); color: #fff; font-weight: 600; }
+  .blk.vo { background: rgba(139,92,246,.2); border-color: rgba(167,139,250,.3); color: var(--v300); }
+  .blk.m { background: linear-gradient(90deg, rgba(163,230,53,.12), rgba(163,230,53,.22) 30%, rgba(163,230,53,.08) 52%, rgba(163,230,53,.25) 60%, rgba(163,230,53,.12)); border-color: rgba(190,242,100,.25); color: var(--lime2); }
+  .blk.sel { box-shadow: 0 0 0 2px var(--v400); z-index: 2; }
+  .blk.sel::before, .blk.sel::after { content: ""; position: absolute; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: #fff; }
+  .blk.sel::before { left: 1px; } .blk.sel::after { right: 1px; }
+  .sfx { position: absolute; top: 5px; width: 8px; height: 12px; border-radius: 3px; background: var(--amber); transform: translateX(-50%); }
+  .sfx.fl { background: #fff; }
+  .drop { position: absolute; top: 18px; bottom: 8px; width: 0; border-left: 1px dashed rgba(252,211,77,.6); }
+  .drop span { position: absolute; top: -14px; left: -14px; font-size: 8.5px; color: var(--amber); white-space: nowrap; }
+  .head { position: absolute; top: 14px; bottom: 6px; width: 2px; background: var(--red); left: calc(64px + 10px + (100% - 84px) * .04); }
+  .head::before { content: ""; position: absolute; top: -4px; left: -4px; width: 10px; height: 8px; background: var(--red); border-radius: 2px; }
+
+  /* 6. Bitti */
+  .finish { display: grid; grid-template-columns: 96px minmax(0,1fr); gap: 12px; align-items: center; }
+  .mini { width: 96px; aspect-ratio: 9/16; border-radius: 10px; position: relative; overflow: hidden; background: linear-gradient(180deg, #4a148c, #e65100 45%, #0d1b3a 62%, #050a16); border: 1px solid var(--line2); }
+  .mini::after { content: "▶"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 18px; text-shadow: 0 2px 8px #000; }
+  .tree { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--t4); background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; line-height: 1.6; white-space: pre; overflow-x: auto; }
+  .tree b { color: var(--lime2); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="bs">
+<div class="wrap">
+
+<!-- ═════════ 1. GİRİŞ NOKTASI ═════════ -->
+<section class="screen" aria-label="Giriş noktası">
+  <div class="tag"><b>1</b>Giriş noktası · WorkspaceBar'a tek düğme</div>
+  <header class="wbar">
+    <div><span class="h">Banana Studio</span><span class="dim" style="margin-left:12px">Local workspace · This computer</span></div>
+    <div class="row">
+      <span class="btn newbtn line">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        Content Factory<span class="pill">4/7</span>
+      </span>
+      <span class="btn ghost"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>AI settings</span>
+      <span class="btn violet"><svg class="ico" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>Provider keys</span>
+    </div>
+  </header>
+  <div class="callout"><span class="arrow">↑</span><span>Yalnız yerel çalışma alanında görünür. Rozet: devam eden çalışmanın adımı (4/7); amber = onay bekliyor. Tıklayınca galerinin üstüne tam alan katman açılır; galeri arkada durumunu korur, toast'lar üstte kalır.</span></div>
+  <div class="gal" aria-hidden="true">
+    <div class="folder">Boğaz Düellosu</div><div class="folder">Kapaklar</div>
+    <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+  </div>
+  <p class="note">Değişen: <code>WorkspaceBar.tsx</code> ≈3 satır, <code>App.tsx</code> ≈8 satır. Galeri ve Controls değişmez.</p>
+</section>
+
+<!-- ═════════ 2. KURULUM ═════════ -->
+<section class="screen" aria-label="Kurulum">
+  <div class="tag"><b>2</b>Kurulum · stil + konu + süre</div>
+  <div class="fhead">
+    <div class="row"><span class="btn ghost" style="padding-left:0">← Galeri</span><span class="h2">Yeni bölüm</span></div>
+    <span class="chip">Çalışmalar ▾</span>
+  </div>
+  <nav class="stepper"><span class="step now"><i>1</i>Kurulum</span><span class="step"><i>2</i>Plan</span><span class="step"><i>3</i>Kareler</span><span class="step"><i>4</i>Video</span><span class="step"><i>5</i>Ses</span><span class="step"><i>6</i>Montaj</span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="lbl">Stil (format kartı)</div>
+  <div class="styles">
+    <div class="stylecard sel">
+      <div class="cover"></div>
+      <div class="body">
+        <div class="row between"><span class="h">Boğaz Düellosu</span><span class="badge b-ok">seçili</span></div>
+        <div class="dim" style="font-size:10.5px;margin-top:2px">Sunset Bosphorus Bridge arena · two-shore anime duel · impact frames</div>
+        <div class="row wrapflex" style="margin-top:6px;gap:4px"><span class="chip">9:16</span><span class="chip">30 sn</span><span class="chip">12 sahne</span><span class="chip">140 BPM</span></div>
+      </div>
+    </div>
+    <div class="stylecard soon"><div><div style="font-size:20px">＋</div><div class="h" style="color:var(--t4)">Reel'den stil çıkar</div><div style="font-size:10.5px">yakında</div></div></div>
+  </div>
+
+  <div style="margin-top:14px" class="lbl">Konu</div>
+  <div class="input focus">Poyraz (Avrupa, rüzgâr) vs Lodos (Asya, ateş). 15 Temmuz Şehitler Köprüsü'nde gün batımı düellosu; sonunda köprünün tepesinde gizemli üçüncü figür.<span style="color:var(--v400)">▍</span></div>
+
+  <div class="grid2" style="margin-top:14px">
+    <div><div class="lbl">Süre</div><div class="seg"><span>15</span><span class="on">30 sn</span><span>45</span><span>60</span></div><div class="dim" style="margin-top:4px;font-size:11px">≈ 12 sahne · ort. 2,5 sn</div></div>
+    <div><div class="lbl">Video sahne sayısı</div><div class="seg"><span class="on">3</span><span>4</span></div><div class="dim" style="margin-top:4px;font-size:11px">Kalanlar durağan + montaj hareketi (ücretsiz)</div></div>
+  </div>
+  <div class="row wrapflex" style="margin-top:10px;gap:6px"><span class="chip">Dil: Türkçe</span><span class="chip">Görsel modeli: varsayılan</span><span class="chip">Klasör: Yeni "Boğaz Düellosu"</span></div>
+
+  <div class="row between wrapflex" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+    <span class="dim">Ücretsiz · Claude aboneliği (yerel CLI). Bu adımda ödeme yok.</span>
+    <span class="btn lime">Planı oluştur →</span>
+  </div>
+</section>
+
+<!-- ═════════ 3. PLAN İNCELEME ═════════ -->
+<section class="screen" aria-label="Plan inceleme">
+  <div class="tag"><b>3</b>Plan inceleme · sahne listesi</div>
+  <div class="fhead">
+    <div class="row"><span class="btn ghost" style="padding-left:0">← Galeri</span><span class="h2">Boğaz Düellosu #1 — Poyraz vs Lodos</span></div>
+    <span class="chip">Plan v2 ▾</span>
+  </div>
+  <nav class="stepper"><span class="step done"><i>✓</i>Kurulum</span><span class="step now"><i>2</i>Plan</span><span class="step"><i>3</i>Kareler</span><span class="step"><i>4</i>Video</span><span class="step"><i>5</i>Ses</span><span class="step"><i>6</i>Montaj</span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="split">
+    <div>
+      <div class="row between wrapflex">
+        <div><div class="lbl" style="margin:0">Hook</div><span class="h" style="font-size:14px">AVRUPA mı ASYA mı?</span> <span class="faint">18/40</span></div>
+        <div class="row wrapflex" style="gap:4px"><span class="chip"><span class="dot" style="background:var(--poyraz)"></span>POYRAZ · RÜZGÂR</span><span class="chip"><span class="dot" style="background:var(--lodos)"></span>LODOS · ATEŞ</span><span class="chip"><span class="dot" style="background:var(--golge)"></span>???</span></div>
+      </div>
+
+      <div class="strip" aria-label="Süre şeridi">
+        <span class="v" style="flex:2">s01</span><span style="flex:2.5">02</span><span style="flex:2.5">03</span><span style="flex:2">04</span><span class="v sel" style="flex:2.5">s05</span><span style="flex:1.5">06</span><span style="flex:2.5">07</span><span style="flex:2.5">08</span><span class="v" style="flex:3">s09</span><span style="flex:2.5">10</span><span style="flex:3">11</span><span style="flex:3.5">12</span>
+      </div>
+      <div class="ticks"><span>0</span><span>9,0 drop</span><span>18,0 drop</span><span>30 sn</span></div>
+
+      <div class="checks">
+        <span class="badge b-ok">Toplam 30,0 / 30 sn ✓</span><span class="badge b-ok">Video sahne 3 (3–4) ✓</span><span class="badge b-ok">Landmark ✓</span><span class="badge b-warn">s07 replik uzun ⚠</span>
+      </div>
+
+      <div class="card" style="padding:4px">
+        <div class="scene"><span class="no">01</span><span class="dur">2,0 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-video">Video</span><span class="ost">AVRUPA mı ASYA mı?</span></div><div class="vo">"Boğaz'da bu akşam sadece biri kalacak!"</div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene"><span class="no">02</span><span class="dur">2,5 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-still">Durağan · ken-burns-in</span><span class="ost">POYRAZ · AVRUPA</span></div><div class="vo">"Avrupa yakasından… rüzgârın efendisi, Poyraz!"</div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene"><span class="no">03</span><span class="dur">2,5 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-still">Durağan · ken-burns-in</span><span class="ost">LODOS · ASYA</span></div><div class="vo">"Asya yakasından… közün kızı, Lodos!"</div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene"><span class="no">04</span><span class="dur">2,0 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-still">Durağan · zoom-punch</span><span class="ost">RÜZGÂR vs ATEŞ</span></div><div class="vo">"Rüzgâr mı, ateş mi?"</div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene open"><span class="no" style="color:var(--v300)">05</span><span class="dur">2,5 sn</span><div class="txt">
+          <div class="row" style="gap:6px"><span class="badge b-video">Video</span><span class="ost">Kablolarda ilk çarpışma</span><span class="faint">(yazı yok)</span></div>
+          <div class="vo">"Ve köprünün tam ortasında!"</div>
+          <div class="prompt"><span class="lbl" style="display:block;margin-bottom:2px">Video prompt</span>Camera tracks alongside the main cable as both fighters run toward each other; glaive and gauntlet meet at mid-cable, hangers twang; brief slow-motion at contact…</div>
+          <span class="lm">bridge</span><span class="lm">main cable</span><span class="lm">bridge towers</span><span class="lm">vapur</span><span class="lm">SFX: cable_twang · clang · bass</span>
+          <div class="row wrapflex" style="margin-top:6px;gap:4px"><span class="btn line" style="padding:4px 8px">Bu sahneyi yeniden yaz</span><span class="btn line" style="padding:4px 8px">Durağana çevir</span><span class="btn line" style="padding:4px 8px">↑ ↓</span></div>
+        </div><div class="acts" style="color:var(--v300)">⌃</div></div>
+        <div class="scene"><span class="no">06</span><span class="dur">1,5 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-still">Durağan · impact-flash</span><span class="faint">impact frame #1</span></div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene"><span class="no">07</span><span class="dur">2,5 sn</span><div class="txt"><div class="row" style="gap:6px"><span class="badge b-still">Durağan · shake</span><span class="badge b-warn">replik uzun</span></div><div class="vo">"Lodos vapura çakıldı!"</div></div><div class="acts">✎ ↻ ⋮</div></div>
+        <div class="scene"><span class="no faint">…</span><span class="dur faint">5 sahne daha</span><div class="txt faint">08 BİTTİ Mİ? · 09 Video: su üstünde final · 10 · 11 KİM KAZANDI? · 12 YORUMA YAZ</div><div></div></div>
+      </div>
+
+      <div class="row between wrapflex" style="margin-top:12px">
+        <div class="row" style="gap:4px"><span class="btn line">↻ Yeniden planla</span><span class="btn ghost">Taslak kaydet</span></div>
+        <span class="btn lime">Planı onayla → Karakterler</span>
+      </div>
+    </div>
+
+    <aside class="cost" aria-label="Maliyet göstergesi">
+      <div class="lbl">Maliyet · bu bölüm</div>
+      <div class="big">$0,00</div><div class="dim" style="font-size:11px">harcanan</div>
+      <div class="bar"><span style="width:0"></span></div>
+      <div class="kv"><span class="muted">Onaylanan</span><span>$0,00</span></div>
+      <div class="kv"><span class="muted">Kalan tahmin</span><span class="h">≈ $5,40</span></div>
+      <div style="border-top:1px solid var(--line);margin:8px 0;"></div>
+      <div class="kv"><span class="dim">Plan (Claude)</span><span class="dim">ücretsiz</span></div>
+      <div class="kv"><span class="dim">3 karakter sayfası</span><span class="dim">≈ $0,24</span></div>
+      <div class="kv"><span class="dim">12 kare</span><span class="dim">≈ $0,96</span></div>
+      <div class="kv"><span class="dim">3 video × 5 sn</span><span class="dim">≈ $3,90 ?</span></div>
+      <div class="kv"><span class="dim">Ses</span><span class="dim">≈ $0,30 ?</span></div>
+      <div class="kv"><span class="dim">Montaj + render</span><span class="dim">ücretsiz</span></div>
+      <p class="note" style="margin-top:8px">Rakamlar örnek. "?" = fiyat kaynağı doğrulanmadı.</p>
+    </aside>
+  </div>
+</section>
+
+<!-- ═════════ 4. ÜRETİM İLERLEMESİ + MALİYET ONAYI ═════════ -->
+<section class="screen" aria-label="Üretim ilerlemesi ve maliyet onayı">
+  <div class="tag"><b>4</b>Üretim ilerlemesi + ücretli adım onayı</div>
+  <div class="resume"><span>⏸ Boğaz Düellosu #1 · 4. adımda (Video) onay bekliyor · pencere kapalıyken kareler bitti</span><span class="btn" style="background:rgba(0,0,0,.25);color:var(--amber);padding:4px 10px">Devam et</span></div>
+  <nav class="stepper" style="margin-top:0"><span class="step done"><i>✓</i>Kurulum</span><span class="step done"><i>✓</i>Plan</span><span class="step done"><i>✓</i>Kareler</span><span class="step now"><i>4</i>Video</span><span class="step"><i>5</i>Ses</span><span class="step"><i>6</i>Montaj</span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="split">
+    <div class="card progress" style="padding:6px 12px">
+      <div class="pstep"><span class="st ok">✓</span><div><span class="h">Plan</span> <span class="dim">· Claude · v2 onaylandı</span></div><span class="dim">ücretsiz</span></div>
+      <div class="pstep"><span class="st ok">✓</span><div><span class="h">Karakter sayfaları</span> <span class="dim">· 3/3 onaylı · Kayıtlı Kişi'ye eklendi</span></div><span class="dim">$0,24</span></div>
+      <div class="pstep"><span class="st ok">✓</span><div style="min-width:0"><span class="h">Kareler</span> <span class="dim">· 12/12 onaylı · 2 yeniden üretildi</span>
+        <div class="thumbs"><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span><span class="ok"></span></div></div><span class="dim">$1,12</span></div>
+      <div class="pstep"><span class="st wait">⏸</span><div><span class="h" style="color:var(--amber)">Video · 3 klip</span> <span class="dim">· onay bekliyor</span></div><span class="dim">≈ $3,90</span></div>
+      <div class="pstep"><span class="st idle">5</span><div><span class="muted">Ses · seslendirme, SFX, müzik</span></div><span class="faint">sırada</span></div>
+      <div class="pstep"><span class="st idle">6</span><div><span class="muted">Montaj (HyperFrames)</span></div><span class="faint">ücretsiz</span></div>
+      <div class="pstep"><span class="st idle">7</span><div><span class="muted">Render → galeri</span></div><span class="faint">ücretsiz</span></div>
+      <div style="border-top:1px solid var(--line);margin-top:4px;padding-top:6px" class="dim">Çalışma sunucuda sürer; pencereyi kapatmak işi durdurmaz. Her ücretli işin Wiro görev kimliği önce kaydedilir.</div>
+    </div>
+    <aside class="cost">
+      <div class="lbl">Maliyet · bu bölüm</div>
+      <div class="big">$1,36</div><div class="dim" style="font-size:11px">harcanan</div>
+      <div class="bar"><span style="width:25%;background:var(--emer)"></span><span style="width:52%;background:repeating-linear-gradient(45deg,var(--amber) 0 4px,#b45309 4px 8px)"></span></div>
+      <div class="kv"><span class="muted">Onay bekleyen</span><span style="color:var(--amber)">≈ $3,90</span></div>
+      <div class="kv"><span class="muted">Kalan tahmin</span><span>≈ $0,30</span></div>
+      <div class="kv"><span class="muted">Bütçe tavanı</span><span>$10,00</span></div>
+      <p class="note" style="margin-top:6px">Örnek rakamlar.</p>
+    </aside>
+  </div>
+
+  <div class="dialog-scrim">
+    <div class="dialog" role="dialog" aria-label="Video üretimi onayı">
+      <div class="row between"><span class="h" style="font-size:15px">Video üretimi — 3 klip</span><span class="muted" style="font-size:16px">×</span></div>
+      <div class="dim" style="margin-top:2px">Seedance (Wiro) · 9:16 · 5 sn · ilk kare = onaylı sahne karesi</div>
+      <table class="table">
+        <tr><td class="n">s01</td><td><span class="frame" style="background:linear-gradient(170deg,#ad1457,#ff8a50 50%,#13203d)"></span>Hook · köprüde çarpışma</td><td class="r dim">5 sn</td><td class="r">≈ $1,30</td></tr>
+        <tr><td class="n">s05</td><td><span class="frame" style="background:linear-gradient(170deg,#6a1b9a,#ff7043 55%,#0d1b3a)"></span>Kablolarda ilk çarpışma</td><td class="r dim">5 sn</td><td class="r">≈ $1,30</td></tr>
+        <tr><td class="n">s09</td><td><span class="frame" style="background:linear-gradient(170deg,#311b92,#e65100 45%,#06102a)"></span>Su üstünde final</td><td class="r dim">5 sn</td><td class="r">≈ $1,30</td></tr>
+        <tr><td></td><td class="h">Tahmini toplam</td><td></td><td class="r h" style="font-size:13px">≈ $3,90</td></tr>
+      </table>
+      <div class="dim" style="font-size:11px">Fiyat kaynağı: <span class="muted">Wiro fiyat bilgisi (doğrulanmadı)</span> · Harcanan $1,36 · Tavandan kalan $8,64</div>
+      <div class="warn"><span>⚠</span><span>Wiro ücreti iş bitince kesinleşir; gerçek tutar video detayında görünür. Klipler montajda 2,0 / 2,5 / 3,0 sn'ye kırpılacak.</span></div>
+      <div class="row" style="justify-content:flex-end;gap:8px"><span class="btn line">Vazgeç</span><span class="btn lime">Onayla ve başlat · ≈ $3,90</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════ 5. MONTAJ ÖNİZLEME + ZAMAN ÇİZELGESİ ═════════ -->
+<section class="screen" aria-label="Montaj önizleme ve zaman çizelgesi">
+  <div class="tag"><b>5</b>Montaj önizleme · hafif düzenleme · yeniden render</div>
+  <nav class="stepper" style="margin-top:0"><span class="step done"><i>✓</i>Kareler</span><span class="step done"><i>✓</i>Video</span><span class="step done"><i>✓</i>Ses</span><span class="step now"><i>6</i>Montaj</span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="opt"><span class="chip" style="border-color:rgba(167,139,250,.5);color:var(--v300);background:var(--vbg)">A · HyperFrames oynatıcısı (render'la aynı)</span><span class="chip">B · Kendi HTML önizlememiz (yaklaşık)</span></div>
+
+  <div class="montage">
+    <div>
+      <div class="phone" aria-label="9:16 önizleme">
+        <div class="safe"></div><div class="safeb"></div>
+        <div class="hook"><span class="a">AVRUPA</span> mı<br><span class="b">ASYA</span> mı?</div>
+        <div class="cap">Boğaz'da bu akşam <em>sadece biri</em> kalacak!</div>
+        <div class="tc">00:01,20 / 00:30,00</div>
+      </div>
+      <div class="row" style="justify-content:center;margin-top:6px;gap:2px"><span class="btn ghost" style="padding:4px 7px">⏮</span><span class="btn ghost" style="padding:4px 7px;color:#fff">▶</span><span class="btn ghost" style="padding:4px 7px">⏭</span></div>
+    </div>
+
+    <div class="card insp">
+      <div class="row between"><span class="h">s01 · Hook</span><span class="badge b-video">Video klip</span></div>
+      <div class="field"><span class="muted">Süre</span><span class="val">2,0 sn</span></div>
+      <div class="field"><span class="muted">Klip başlangıcı (kırpma)</span><span class="val">0,8 sn</span></div>
+      <div class="field"><span class="muted">Speed ramp</span><span class="val">%50 → %125 @1,2 sn</span></div>
+      <div class="field"><span class="muted">Ekran yazısı</span><span class="val">AVRUPA mı ASYA mı?</span></div>
+      <div class="field"><span class="muted">Yazı bandı</span><span class="val">üst %18–35</span></div>
+      <div class="field"><span class="muted">Beyaz flaş</span><span class="val">1,20 sn · 2 kare</span></div>
+      <div class="field"><span class="muted">Izgaraya yapış</span><span class="val">140 BPM ✓</span></div>
+      <div class="row wrapflex" style="gap:6px;margin-top:10px"><span class="btn line" style="padding:5px 9px">Karelere dön</span><span class="dim" style="font-size:10.5px">Yazı değişikliği önizlemeye anında yansır</span></div>
+    </div>
+  </div>
+
+  <div class="tl" aria-label="Zaman çizelgesi">
+    <div class="ruler"><span>0</span><span>5</span><span>10</span><span>15</span><span>20</span><span>25</span><span>30</span></div>
+    <div class="drop" style="left:calc(64px + 10px + (100% - 84px) * .30)"><span>drop 9,0</span></div>
+    <div class="drop" style="left:calc(64px + 10px + (100% - 84px) * .60)"><span>drop 18,0</span></div>
+    <div class="head"></div>
+
+    <div class="track"><span class="name">Görüntü</span><div class="lane">
+      <span class="blk v sel" style="left:0;width:6.67%">s01</span>
+      <span class="blk" style="left:6.67%;width:8.33%">02</span>
+      <span class="blk" style="left:15%;width:8.33%">03</span>
+      <span class="blk" style="left:23.33%;width:6.67%">04</span>
+      <span class="blk v" style="left:30%;width:8.33%">s05</span>
+      <span class="blk" style="left:38.33%;width:5%">06</span>
+      <span class="blk" style="left:43.33%;width:8.33%">07</span>
+      <span class="blk" style="left:51.67%;width:8.33%">08</span>
+      <span class="blk v" style="left:60%;width:10%">s09</span>
+      <span class="blk" style="left:70%;width:8.33%">10</span>
+      <span class="blk" style="left:78.33%;width:10%">11</span>
+      <span class="blk" style="left:88.33%;width:11.67%">12</span>
+    </div></div>
+    <div class="track"><span class="name">Yazı</span><div class="lane">
+      <span class="blk t" style="left:0;width:6.67%">HOOK</span>
+      <span class="blk t" style="left:6.67%;width:8.33%">POYRAZ</span>
+      <span class="blk t" style="left:15%;width:8.33%">LODOS</span>
+      <span class="blk t" style="left:23.33%;width:6.67%">vs</span>
+      <span class="blk t" style="left:51.67%;width:8.33%">BİTTİ Mİ?</span>
+      <span class="blk t" style="left:78.33%;width:10%">KİM KAZANDI?</span>
+      <span class="blk t" style="left:88.33%;width:11.67%">YORUMA YAZ</span>
+    </div></div>
+    <div class="track"><span class="name">Seslendirme</span><div class="lane">
+      <span class="blk vo" style="left:.5%;width:6%">Boğaz'da…</span>
+      <span class="blk vo" style="left:7.5%;width:7%">Avrupa…</span>
+      <span class="blk vo" style="left:15.5%;width:7%">Asya…</span>
+      <span class="blk vo" style="left:24%;width:5%">Rüzgâr…</span>
+      <span class="blk vo" style="left:31%;width:6%">Ve köprü…</span>
+      <span class="blk vo" style="left:44%;width:6%">Lodos…</span>
+      <span class="blk vo" style="left:52.5%;width:6%">Bitti mi…</span>
+      <span class="blk vo" style="left:61%;width:6%">Geri…</span>
+      <span class="blk vo" style="left:79%;width:7%">İkisi de…</span>
+      <span class="blk vo" style="left:89%;width:10%">Ama köprünün…</span>
+    </div></div>
+    <div class="track"><span class="name">SFX</span><div class="lane">
+      <span class="sfx fl" style="left:4%"></span><span class="sfx" style="left:4.6%"></span><span class="sfx" style="left:10%"></span><span class="sfx" style="left:18%"></span><span class="sfx" style="left:30%"></span><span class="sfx fl" style="left:36%"></span><span class="sfx" style="left:39%"></span><span class="sfx" style="left:45%"></span><span class="sfx" style="left:54%"></span><span class="sfx fl" style="left:68%"></span><span class="sfx" style="left:71%"></span><span class="sfx fl" style="left:72%"></span><span class="sfx" style="left:82%"></span><span class="sfx" style="left:92%"></span>
+    </div></div>
+    <div class="track"><span class="name">Müzik</span><div class="lane"><span class="blk m" style="left:0;width:100%">140 BPM · telifsiz parça · seslendirme altında kısılır</span></div></div>
+  </div>
+
+  <div class="row between wrapflex" style="margin-top:12px">
+    <span class="dim">Toplam 30,0 sn · son render v1 · <span style="color:var(--amber)">check: 1 uyarı (0. kare boş)</span></span>
+    <div class="row" style="gap:6px"><span class="btn line">Taslak render</span><span class="btn lime">Son render (ücretsiz)</span></div>
+  </div>
+</section>
+
+<!-- ═════════ 6. BİTTİ · GALERİDE ═════════ -->
+<section class="screen" aria-label="Bitmiş video galeride">
+  <div class="tag"><b>6</b>Bitti · video galeride seri klasöründe</div>
+  <div class="finish">
+    <div class="mini"></div>
+    <div>
+      <div class="h2">Boğaz Düellosu #1 — Poyraz vs Lodos</div>
+      <div class="dim" style="margin:2px 0 8px">MP4 · 1080×1920 · 30,0 sn · toplam $5,26 (örnek)</div>
+      <div class="tree"><b>Boğaz Düellosu/</b>
+  #1 Poyraz vs Lodos/
+    <b>Boğaz Düellosu #1.mp4</b>
+    Kareler/   12 kare + sürümler + 3 karakter sayfası
+    Klipler/   s01 · s05 · s09</div>
+      <div class="row wrapflex" style="gap:6px;margin-top:10px"><span class="btn lime" style="height:34px">Galeride göster</span><span class="btn line">Sonraki bölüm: #2 Köprünün Gölgesi →</span></div>
+    </div>
+  </div>
+</section>
+
+</div>
+</div>
+</body>
+</html>

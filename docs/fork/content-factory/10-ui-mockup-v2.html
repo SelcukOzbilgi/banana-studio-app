@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Content Factory — arayüz taslağı v2</title>
+<style>
+.bs{--bg:#0d1117;--panel:#161b22;--pop:#1c2128;--card:#121923;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.1);--g800:#1f2937;--t:#fff;--t2:#e5e7eb;--t3:#d1d5db;--t4:#9ca3af;--t5:#6b7280;--t6:#4b5563;--v300:#c4b5fd;--v400:#a78bfa;--v500:#8b5cf6;--v600:#7c3aed;--vbg:rgba(139,92,246,.15);--lime1:#a3e635;--lime2:#bef264;--amber:#fcd34d;--amberbg:rgba(245,158,11,.12);--red:#f87171;--emer:#6ee7b7;--cyan:#67e8f9;--cyanbg:rgba(6,182,212,.14);--poyraz:#2FE6D8;--lodos:#FF7A1A;--golge:#B48CFF;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--t2);font-size:12px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.bs *,.bs *::before,.bs *::after{box-sizing:border-box}
+.wrap{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.screen{background:var(--bg);padding:16px;border:1px solid #1b2230;overflow:hidden}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--v400);margin-bottom:10px}
+.tag b{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:999px;background:var(--vbg);color:var(--v300);letter-spacing:0}
+.note{margin-top:10px;font-size:11px;color:var(--t5)}
+.row{display:flex;align-items:center;gap:8px}.between{justify-content:space-between}.wf{flex-wrap:wrap}.col{display:flex;flex-direction:column;gap:8px}
+.muted{color:var(--t4)}.dim{color:var(--t5)}.faint{color:var(--t6)}.h{color:var(--t);font-weight:600}.h2{color:var(--t);font-weight:700;font-size:15px;letter-spacing:-.01em}
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:6px 10px;color:var(--t3);border:1px solid transparent;white-space:nowrap;cursor:default;font-size:11.5px}
+.btn.line{border-color:var(--line2);background:rgba(255,255,255,.02)}
+.btn.violet{border-color:rgba(167,139,250,.22);background:rgba(139,92,246,.1);color:var(--v300)}
+.btn.lime{border:1px solid rgba(190,242,100,.4);background:linear-gradient(90deg,var(--lime1),var(--lime2));color:#000;font-weight:700;border-radius:12px;padding:0 14px;height:36px;box-shadow:0 10px 28px rgba(132,204,22,.18)}
+.btn.sm{padding:3px 8px;font-size:11px}
+.chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 9px;font-size:11px;border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--t3);white-space:nowrap}
+.chip.add{border-style:dashed;color:var(--v300);border-color:rgba(167,139,250,.35)}
+.chip.on{background:var(--vbg);color:var(--v300);border-color:rgba(167,139,250,.35)}
+.dot{width:7px;height:7px;border-radius:999px;display:inline-block;flex:none}
+.badge{display:inline-flex;align-items:center;gap:3px;border-radius:6px;padding:1px 6px;font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.b-video{background:var(--cyanbg);color:var(--cyan);border:1px solid rgba(34,211,238,.25)}.b-still{background:rgba(255,255,255,.04);color:var(--t4);border:1px solid var(--line2)}
+.b-ok{background:rgba(16,185,129,.12);color:var(--emer)}.b-warn{background:var(--amberbg);color:var(--amber)}.b-info{background:var(--vbg);color:var(--v300)}.b-free{background:rgba(163,230,53,.1);color:var(--lime2)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.input{border-radius:16px;border:1px solid rgba(167,139,250,.25);background:rgba(0,0,0,.2);padding:10px 12px;color:var(--t2)}
+.lbl{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t5);margin:0 0 6px}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line2);border-radius:10px;padding:2px;background:rgba(0,0,0,.15)}
+.seg span{padding:4px 10px;border-radius:8px;color:var(--t4);font-size:11px;cursor:pointer}
+.seg span.on{background:var(--vbg);color:var(--v300);font-weight:600}
+kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 4px;color:var(--t3);background:rgba(255,255,255,.03)}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:10.5px}
+.fhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.hr{border-top:1px solid var(--line);margin:12px 0}
+
+/* Adım çubuğu: yürüyen nokta */
+.stepper{display:flex;align-items:center;margin:10px 0 14px;flex-wrap:wrap;row-gap:6px}
+.step{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;font-size:11px;color:var(--t5);border:1px solid transparent}
+.step i{font-style:normal;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:999px;font-size:9.5px;font-weight:700;background:var(--g800);color:var(--t4)}
+.step.done{color:var(--t3)}.step.done i{background:rgba(16,185,129,.15);color:var(--emer)}
+.step.now{color:var(--v300);background:var(--vbg);border-color:rgba(167,139,250,.25)}.step.now i{background:var(--v600);color:#fff;animation:pop .5s ease-out}
+.link{width:14px;height:2px;background:var(--g800);position:relative;border-radius:2px;overflow:hidden}
+.link.done{background:rgba(110,231,183,.35)}
+.link.go::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--emer),var(--v400));transform-origin:left;animation:fill 1.2s ease-out both}
+
+/* 1. Giriş noktası */
+.wbar{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:6px 2px 10px;flex-wrap:wrap}
+.lb{position:relative;display:inline-flex;align-items:center;gap:7px;border-radius:8px;padding:6px 11px;border:1px solid rgba(190,242,100,.28);background:rgba(163,230,53,.07);color:var(--lime2);font-size:11.5px;white-space:nowrap;overflow:hidden}
+.lb:hover{background:rgba(163,230,53,.13)}
+.lb .sub{color:var(--t4);font-size:10.5px}
+.lb.plan{border-color:rgba(167,139,250,.35);background:var(--vbg);color:var(--v300)}
+.lb.run{border-color:rgba(167,139,250,.35);background:rgba(139,92,246,.1);color:var(--v300)}
+.lb.wait{border-color:rgba(251,191,36,.4);background:var(--amberbg);color:var(--amber)}
+.lb.err{border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.08);color:var(--red)}
+.lb.done::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);transform:translateX(-100%);animation:shine 2.4s ease-in-out 3}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid rgba(196,181,253,.25);border-top-color:var(--v300);animation:spin .9s linear infinite}
+@property --p{syntax:'<number>';inherits:false;initial-value:62}
+.ring{--p:62;width:14px;height:14px;border-radius:50%;background:conic-gradient(var(--v300) calc(var(--p)*1%),rgba(255,255,255,.12) 0);-webkit-mask:radial-gradient(circle 4px,transparent 97%,#000 100%);mask:radial-gradient(circle 4px,transparent 97%,#000 100%);animation:ring 6s ease-in-out infinite alternate}
+.pdot{width:8px;height:8px;border-radius:50%;background:var(--amber);animation:pulse 1.6s ease-out infinite}
+.edot{width:8px;height:8px;border-radius:50%;background:var(--red)}
+.chk{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:var(--lime2);color:#000;font-size:9px;font-weight:900;font-style:normal;animation:pop .6s cubic-bezier(.3,1.6,.5,1) both}
+.states{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:6px}
+.states>div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.states p{margin:7px 0 0;font-size:10.5px;color:var(--t5)}
+.peek{width:270px;margin:8px 0 12px auto;background:var(--pop);border:1px solid var(--line2);border-radius:12px;padding:10px;box-shadow:0 18px 50px rgba(0,0,0,.5);animation:drop .35s ease-out both;position:relative}
+.peek::before{content:"";position:absolute;top:-6px;right:150px;width:10px;height:10px;background:var(--pop);border-left:1px solid var(--line2);border-top:1px solid var(--line2);transform:rotate(45deg)}
+.mini{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin:8px 0}
+.mini span{height:4px;border-radius:2px;background:var(--g800)}.mini .d{background:var(--emer)}.mini .n{background:linear-gradient(90deg,var(--v500) 0 75%,var(--g800) 75%)}
+
+/* 2. Kurulum */
+.what{display:flex;gap:10px;align-items:flex-start;background:linear-gradient(90deg,rgba(139,92,246,.1),rgba(139,92,246,.02));border:1px solid rgba(167,139,250,.2);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.what .q{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--vbg);color:var(--v300);font-weight:800}
+.eq{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:11px}
+.eq .box{border:1px solid var(--line2);border-radius:8px;padding:2px 8px;background:rgba(0,0,0,.2)}
+.eq .lockbx{border-color:rgba(167,139,250,.35);color:var(--v300)}
+.recipe{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:5px 10px;align-items:start;font-size:11px}
+.recipe .k{color:var(--t5);font-weight:600}
+.recipe .lk{font-size:10px;color:var(--v300);border:1px solid rgba(167,139,250,.25);border-radius:6px;padding:0 5px}
+.recipe .lk.off{color:var(--t5);border-color:var(--line2)}
+.beat{position:relative;display:flex;gap:2px;height:22px;margin:6px 0 2px;border-radius:6px;overflow:hidden}
+.beat span{background:#1a2230;flex:var(--f)}.beat span.v{background:rgba(6,182,212,.25)}
+.beat::after{content:"";position:absolute;top:0;bottom:0;width:2px;background:var(--lime2);box-shadow:0 0 8px var(--lime2);animation:sweep 6s linear infinite}
+.alt{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.alt .card{padding:8px}
+.cover{height:48px;border-radius:8px;margin-bottom:6px}
+.drop{border:1px dashed rgba(167,139,250,.35);border-radius:12px;padding:14px;text-align:center;color:var(--t4)}
+.ta{min-height:64px}
+.ta mark{background:rgba(163,230,53,.14);color:var(--lime2);border-radius:4px;padding:0 2px;animation:fadein 1.2s ease-out both}
+.tool{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.enh{border:1px solid rgba(167,139,250,.3);background:rgba(139,92,246,.12);color:var(--v300);border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;position:relative;overflow:hidden}
+.enh::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 35%,rgba(255,255,255,.22) 50%,transparent 65%);transform:translateX(-100%);animation:shine 3s ease-in-out infinite}
+.prov{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.prov .card{display:flex;gap:8px;align-items:flex-start}
+.prov .card.sel{border-color:rgba(167,139,250,.5);box-shadow:0 0 0 3px rgba(139,92,246,.12)}
+.av{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:12px}
+.sw{flex:none;width:28px;height:16px;border-radius:999px;background:var(--g800);position:relative;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--t4);transition:transform .2s,background .2s}
+.sw.on{background:var(--v600)}.sw.on::after{transform:translateX(12px);background:#fff}
+.flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;color:var(--t4);margin-top:8px}
+.flow .n{border:1px solid var(--line2);border-radius:8px;padding:3px 7px;background:rgba(0,0,0,.2)}
+.flow .ar{color:var(--t6)}
+
+/* 3. Plan */
+.split{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:12px;align-items:start}
+.costbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:10px}
+.big{font-size:20px;font-weight:700;color:var(--t);letter-spacing:-.02em;font-variant-numeric:tabular-nums;display:inline-block}
+.big.bump{animation:bump .4s ease-out}
+.stack{display:flex;height:5px;border-radius:999px;overflow:hidden;background:var(--g800);width:150px}
+.stack span{transition:flex-grow .4s ease}
+.scene{display:grid;grid-template-columns:22px 36px 20px minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 8px;border-top:1px solid var(--line)}
+.scene:first-child{border-top:0}
+.scene .no{font-weight:700;color:var(--t5);font-variant-numeric:tabular-nums}
+.th{width:20px;aspect-ratio:9/16;border-radius:3px;background:linear-gradient(170deg,#ad1457,#ff8a50 50%,#13203d)}
+.th.ph{background:repeating-linear-gradient(45deg,#1a2230 0 4px,#151c27 4px 8px)}
+.ost{color:var(--t);font-weight:600}.vo{color:var(--t4);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vt{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;font-size:10px;cursor:pointer;user-select:none}
+.vt span{padding:3px 7px;color:var(--t5);transition:background .2s,color .2s}
+.vt[data-v="1"] .a{background:var(--cyanbg);color:var(--cyan)}.vt[data-v="0"] .b{background:rgba(255,255,255,.06);color:var(--t3)}
+.dlt{font-size:10px;color:var(--t5);min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.open{background:rgba(139,92,246,.06);border-radius:10px;box-shadow:inset 0 0 0 1px rgba(167,139,250,.22);border-top-color:transparent}
+.xp{grid-column:1/-1;padding:4px 0 2px}
+.pr{font-size:11px;color:var(--t3);background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:8px 10px;line-height:1.6}
+.tok{display:inline-block;border-radius:6px;padding:0 5px;font-size:10.5px;margin:0 1px;background:rgba(6,182,212,.12);color:var(--cyan);border:1px solid rgba(34,211,238,.2)}
+.tok.l{background:rgba(251,191,36,.1);color:var(--amber);border-color:rgba(251,191,36,.2)}
+.tok.fx{background:var(--vbg);color:var(--v300);border-color:rgba(167,139,250,.25)}
+.altrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.altrow div{border:1px solid var(--line2);border-radius:8px;padding:6px;font-size:10.5px;color:var(--t4)}
+.altrow div.sel{border-color:rgba(167,139,250,.5);color:var(--t3)}
+.critic{border-left:2px solid var(--v400);background:rgba(139,92,246,.06);border-radius:0 10px 10px 0;padding:7px 9px;margin-top:8px;font-size:11px}
+.critic .row{margin-top:4px}
+.lib .tabs{display:flex;gap:2px;flex-wrap:wrap;margin-bottom:6px}
+.lib .it{display:flex;justify-content:space-between;gap:6px;padding:5px 6px;border-radius:8px;font-size:11px}
+.lib .it:hover{background:rgba(255,255,255,.04)}
+.lib .it small{color:var(--t5);font-size:10px}
+.cons{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+
+/* 4. Klip denetçisi */
+.insp{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:start}
+.player{position:relative;width:170px;aspect-ratio:9/16;border-radius:12px;overflow:hidden;border:1px solid var(--line2);background:#000}
+.player .bg{position:absolute;inset:-10%;background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.12),transparent 30%),linear-gradient(180deg,#880e4f 0%,#e64a19 34%,#ff8a65 44%,#1b2a4e 56%,#070d1c 100%);animation:kb 2.5s ease-in-out infinite alternate}
+.player .cable{position:absolute;left:-10%;right:-10%;top:42%;height:2px;background:rgba(255,255,255,.65);transform:rotate(-8deg)}
+.fa,.fb{position:absolute;top:38%;width:14px;height:22px;border-radius:7px}
+.fa{background:var(--poyraz);box-shadow:0 0 14px var(--poyraz);animation:ga 2.5s ease-in infinite}
+.fb{background:var(--lodos);box-shadow:0 0 14px var(--lodos);animation:gb 2.5s ease-in infinite}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;animation:flash 2.5s linear infinite}
+.mv{position:absolute;left:8px;top:8px;font-size:9.5px;color:#fff;background:rgba(0,0,0,.5);border-radius:6px;padding:1px 6px}
+.pctl{position:absolute;left:0;right:0;bottom:0;padding:6px 8px;background:linear-gradient(transparent,rgba(0,0,0,.75));font-size:9.5px;color:#fff}
+.scrub{position:relative;height:3px;border-radius:2px;background:rgba(255,255,255,.25);margin-top:4px}
+.scrub::after{content:"";position:absolute;top:-3px;width:9px;height:9px;border-radius:50%;background:#fff;animation:sweep 2.5s linear infinite}
+.refs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ref{border:1px solid var(--line2);border-radius:10px;padding:5px;font-size:10px;color:var(--t4)}
+.ref .im{height:46px;border-radius:6px;margin-bottom:4px;background:linear-gradient(170deg,#ad1457,#ff8a50 50%,#13203d)}
+.ref .im.e{background:transparent;border:1px dashed var(--line2);display:grid;place-items:center;color:var(--t6);font-size:16px}
+.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px}
+.sets div{border:1px solid var(--line);border-radius:8px;padding:5px 7px;background:rgba(0,0,0,.15)}
+.sets b{display:block;font-size:9.5px;color:var(--t5);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+.ver{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ver span{border:1px solid var(--line2);border-radius:8px;padding:2px 7px;font-size:10.5px}
+details{border:1px solid var(--line);border-radius:10px;padding:6px 9px;margin-top:8px}
+summary{cursor:pointer;color:var(--t4);font-size:11px}
+pre{margin:6px 0 0;white-space:pre-wrap;color:var(--t4)}
+
+/* 5. Çalışma alanı */
+.ws{display:grid;grid-template-columns:132px minmax(0,1fr) 170px;gap:10px;align-items:start}
+.vstep{display:flex;flex-direction:column;gap:2px}
+.vs{display:grid;grid-template-columns:18px 1fr;gap:6px;align-items:center;padding:5px 6px;border-radius:8px;font-size:11px;color:var(--t5)}
+.vs .s{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:700;background:var(--g800)}
+.vs.ok{color:var(--t3)}.vs.ok .s{background:rgba(16,185,129,.15);color:var(--emer)}
+.vs.now{background:var(--vbg);color:var(--v300)}.vs.now .s{background:var(--v600);color:#fff}
+.vs.wt .s{background:var(--amberbg);color:var(--amber);animation:pulse 1.6s ease-out infinite}
+.vs small{display:block;font-size:9.5px;color:var(--t6)}
+.stage{display:flex;flex-direction:column;align-items:center;gap:6px;animation:stepin .5s ease-out both}
+.stage .player{width:150px}
+.ph2{position:absolute;inset:0;display:grid;place-items:center;color:var(--t5);font-size:10px;background:repeating-linear-gradient(45deg,#121923 0 6px,#0f151e 6px 12px)}
+.film{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin-top:10px}
+.film span{height:54px;border-radius:4px;position:relative;background:linear-gradient(170deg,#ad1457,#ff8a50 50%,#13203d)}
+.film span.q{background:repeating-linear-gradient(45deg,#1a2230 0 4px,#151c27 4px 8px)}
+.film span.v{box-shadow:inset 0 0 0 1px var(--cyan)}
+.film span.sel{outline:2px solid var(--v400);outline-offset:1px}
+.film span.ph{animation:play 6s steps(1) infinite}
+.bulk{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;background:var(--pop);border:1px solid rgba(167,139,250,.3);border-radius:12px;padding:7px 10px;animation:slideup .45s ease-out both}
+.toast{display:inline-flex;gap:10px;align-items:center;background:#1c2128;border:1px solid var(--line2);border-radius:10px;padding:6px 10px;font-size:11px;margin-top:8px;animation:slideup .45s .3s ease-out both}
+.keys{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:10.5px;color:var(--t5)}
+
+/* 6. Montaj */
+.studio{border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:#0b0f15}
+.sbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:10.5px;color:var(--t5);flex-wrap:wrap}
+.sgrid{display:grid;grid-template-columns:110px minmax(0,1fr) 130px;min-height:190px}
+.sgrid>div{padding:8px;border-right:1px solid var(--line);font-size:10.5px}
+.sgrid>div:last-child{border-right:0}
+.layer{padding:3px 5px;border-radius:6px;color:var(--t4)}.layer.on{background:var(--vbg);color:var(--v300)}
+.tl{position:relative;padding:8px 10px 10px;border-top:1px solid var(--line)}
+.trk{display:grid;grid-template-columns:62px minmax(0,1fr);gap:6px;align-items:center;margin-top:4px;font-size:10px;color:var(--t5)}
+.lane{display:flex;gap:2px;height:14px}
+.lane span{border-radius:3px;background:#1f2937}
+.lane .v{background:rgba(6,182,212,.35)}.lane .tx{background:rgba(139,92,246,.4)}.lane .vo{background:rgba(110,231,183,.3)}.lane .mu{background:rgba(251,191,36,.25)}
+.lane .sx{width:3px;background:var(--amber);flex:none}
+.tl .head{position:absolute;top:4px;bottom:6px;left:78px;width:2px;background:var(--red);animation:head 8s linear infinite}
+.agent{display:flex;gap:8px;align-items:center;padding:7px 10px;border-top:1px solid var(--line);background:rgba(139,92,246,.05);font-size:11px}
+.agent .in{flex:1;border:1px solid rgba(167,139,250,.25);border-radius:10px;padding:5px 9px;color:var(--t3);background:rgba(0,0,0,.2)}
+table.pc{width:100%;border-collapse:collapse;font-size:11px;margin-top:10px}
+table.pc td,table.pc th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+table.pc th{color:var(--t5);font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.05em}
+
+@media (max-width:620px){.split,.insp,.ws{grid-template-columns:minmax(0,1fr)}.player{margin:0 auto}.sgrid{grid-template-columns:minmax(0,1fr)}.sgrid>div{border-right:0;border-bottom:1px solid var(--line)}}
+
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes ring{from{--p:58}to{--p:78}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(252,211,77,.55)}100%{box-shadow:0 0 0 8px rgba(252,211,77,0)}}
+@keyframes shine{0%,55%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+@keyframes pop{0%{transform:scale(.4)}100%{transform:scale(1)}}
+@keyframes fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes sweep{from{left:0}to{left:calc(100% - 2px)}}
+@keyframes fadein{from{background:rgba(163,230,53,.45)}to{background:rgba(163,230,53,.14)}}
+@keyframes bump{0%{transform:translateY(-3px);color:var(--lime2)}100%{transform:none}}
+@keyframes kb{from{transform:scale(1)}to{transform:scale(1.12) translateY(-3%)}}
+@keyframes ga{0%{left:-12%}82%{left:40%}100%{left:40%}}
+@keyframes gb{0%{right:-12%}82%{right:40%}100%{right:40%}}
+@keyframes flash{0%,81%{opacity:0}83%{opacity:.9}90%,100%{opacity:0}}
+@keyframes stepin{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+@keyframes slideup{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes head{from{left:78px}to{left:calc(100% - 12px)}}
+@keyframes play{0%,50%{outline:2px solid var(--lime2)}50.01%,100%{outline:0}}
+@media (prefers-reduced-motion:reduce){.bs *,.bs *::before,.bs *::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bs"><div class="wrap">
+
+<!-- ═════════ 1. GİRİŞ NOKTASI ═════════ -->
+<section class="screen" aria-label="Giriş noktası">
+  <div class="tag"><b>1</b>Giriş noktası · canlı durum düğmesi</div>
+  <header class="wbar">
+    <div><span class="h">Banana Studio</span><span class="dim" style="margin-left:12px">Local workspace · This computer</span></div>
+    <div class="row">
+      <span class="lb run"><i class="ring"></i>Kareler 9/12 <span class="sub">· Boğaz #1</span></span>
+      <span class="btn">⚙ AI settings</span>
+      <span class="btn violet">⚿ Provider keys</span>
+    </div>
+  </header>
+  <div class="peek" role="dialog" aria-label="Hızlı bakış">
+    <div class="row between"><span class="h">Boğaz Düellosu #1</span><span class="badge b-info">3 / 7 · Kareler</span></div>
+    <div class="mini"><span class="d"></span><span class="d"></span><span class="n"></span><span></span><span></span><span></span><span></span></div>
+    <div class="dim" style="font-size:11px">9/12 kare hazır · kalan ≈ 1 dk (tahmin) · harcanan $0,68</div>
+    <div class="dim" style="font-size:11px;margin-top:2px">Sıradaki: <span style="color:var(--amber)">Video onayı · 3 klip ≈ $3,75</span></div>
+    <div class="row" style="margin-top:8px"><span class="btn lime" style="height:28px;font-size:11px">Aç</span><span class="btn line sm">Bitince haber ver</span></div>
+  </div>
+  <div class="lbl">Düğme işin durumunu taşır (6 durum)</div>
+  <div class="states">
+    <div><span class="lb">🎬 Content Factory</span><p>Boşta. Hover'da hafif aydınlanır; tıklayınca katman açılır.</p></div>
+    <div><span class="lb plan"><i class="spin"></i>Plan yazılıyor</span><p>Ücretsiz AI işi (Claude): dönen halka, süre bilinmiyor.</p></div>
+    <div><span class="lb run"><i class="ring"></i>Kareler 9/12</span><p>Ücretli iş: dolan halka gerçek ilerlemedir, sahte değil.</p></div>
+    <div><span class="lb wait"><i class="pdot"></i>Onay bekliyor</span><p>Amber nabız. Tıklayınca katman değil, doğrudan maliyet onayı açılır.</p></div>
+    <div><span class="lb err"><i class="edot"></i>1 klip hata</span><p>Nabız yok (alarm yorgunluğu). Hover: "s09 · yüz reddedildi · Tekrar dene".</p></div>
+    <div><span class="lb done"><i class="chk">✓</i>Bölüm hazır</span><p>Tek parlama süpürmesi + toast; 10 sn sonra boşta görünümüne döner.</p></div>
+  </div>
+  <p class="note">Hover/peek kartı katmanı açmadan durumu gösterir. Animasyonlar yalnız CSS; <code>prefers-reduced-motion</code> açıksa hepsi durur, renk ve yazı aynı bilgiyi verir.</p>
+</section>
+
+<!-- ═════════ 2. KURULUM ═════════ -->
+<section class="screen" aria-label="Kurulum">
+  <div class="tag"><b>2</b>Kurulum · stil kendini anlatır · konu + Enhance · AI seçimi</div>
+  <div class="fhead"><div class="row"><span class="btn" style="padding-left:0">← Galeri</span><span class="h2">Yeni bölüm</span></div><span class="chip">Çalışmalar ▾</span></div>
+  <nav class="stepper"><span class="step now"><i>1</i>Kurulum</span><span class="link"></span><span class="step"><i>2</i>Plan</span><span class="link"></span><span class="step"><i>3</i>Kareler</span><span class="link"></span><span class="step"><i>4</i>Video</span><span class="link"></span><span class="step"><i>5</i>Ses</span><span class="link"></span><span class="step"><i>6</i>Montaj</span><span class="link"></span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="what">
+    <span class="q">?</span>
+    <div><span class="h">Stil = kanıtlanmış bir viral formatın tarifi.</span> <span class="muted">Tempo, sahne süreleri, hook kalıbı, kamera dili, yazı yerleşimi ve müzik sabit kalır; konu ve karakterler değişir.</span>
+      <div class="eq"><span class="box lockbx">Stil (format)</span>+<span class="box">Konu (senin fikrin)</span>=<span class="box">Bölüm planı</span><span class="dim">· aynı stille sınırsız konu</span></div>
+    </div>
+  </div>
+
+  <div class="tabsbox">
+    <div class="seg" data-tabs><span class="on" data-t="hazir">Hazır stil</span><span data-t="ozel">Özelleştir</span><span data-t="oner">Konudan öner</span><span data-t="reel">Reel'den çıkar</span><span data-t="serbest">Stilsiz (serbest)</span></div>
+
+    <div data-p="hazir" style="margin-top:10px">
+      <div class="card">
+        <div class="row between wf"><div class="row"><span class="cover" style="width:40px;height:40px;margin:0;background:linear-gradient(115deg,rgba(47,230,216,.6) 0 40%,transparent 40% 60%,rgba(255,122,26,.6) 60%),linear-gradient(180deg,#c2185b,#ff7043 50%,#0b1226)"></span><div><span class="h">Boğaz Düellosu</span> <span class="badge b-ok">seçili</span><div class="dim" style="font-size:10.5px">Anime versus · 9:16 · 30 sn · 12 sahne</div></div></div><span class="chip">Kendi stillerim (2) ▾</span></div>
+        <div class="beat" aria-label="Tempo şeridi"><span class="v" style="--f:2"></span><span style="--f:2.5"></span><span style="--f:2.5"></span><span style="--f:2"></span><span class="v" style="--f:2.5"></span><span style="--f:1.5"></span><span style="--f:2.5"></span><span style="--f:2.5"></span><span class="v" style="--f:3"></span><span style="--f:2.5"></span><span style="--f:3"></span><span style="--f:3.5"></span></div>
+        <div class="row between dim" style="font-size:10px"><span>0 sn · hook</span><span>9,0 drop</span><span>18,0 drop</span><span>30 sn · CTA</span></div>
+        <div class="hr" style="margin:8px 0"></div>
+        <div class="recipe">
+          <span class="k">Tempo</span><span>140 BPM, kesmeler vuruşta · sahne 1,5–3 sn (ort. 2,5)</span><span class="lk">🔒 kilitli</span>
+          <span class="k">Hook kalıbı</span><span>Sonuçtan başla + taraf seçtir: "X mı Y mi?"</span><span class="lk">🔒 kilitli</span>
+          <span class="k">Kamera dili</span><span>Alt açı, kablo boyunca takip, 90°'yi aşmayan orbit, crash zoom</span><span class="lk off">🔓 AI uyarlar</span>
+          <span class="k">Yazı</span><span>Kalın, konturlu, üst %18–35 bandı, karakter rengiyle vurgu</span><span class="lk">🔒 kilitli</span>
+          <span class="k">Müzik/SFX</span><span>2 drop, drop öncesi sessizlik, bas + beyaz flaş</span><span class="lk">🔒 kilitli</span>
+          <span class="k">Görsel dil</span><span>Cel-shaded anime, gün batımı teal-orange</span><span class="lk off">🔓 AI uyarlar</span>
+        </div>
+      </div>
+      <div class="lbl" style="margin-top:10px">Bu stille başka konular (tıkla → konu alanına)</div>
+      <div class="row wf" style="gap:6px"><span class="chip add">Galata vs Kız Kulesi</span><span class="chip add">Çay vs Kahve (maskot düellosu)</span><span class="chip add">Kuzey vs Güney rüzgârı #2</span></div>
+    </div>
+
+    <div data-p="ozel" hidden style="margin-top:10px">
+      <div class="card col">
+        <div class="dim" style="font-size:11px">Seçili stilin kopyası açılır; orijinal bozulmaz. Her alan düzenlenir, kilit simgesi AI'nın o alanı değiştirip değiştiremeyeceğini belirler.</div>
+        <div class="recipe">
+          <span class="k">Tempo</span><span class="input" style="padding:4px 8px;border-radius:8px">120 BPM · sahne 2–3,5 sn</span><span class="lk">🔒</span>
+          <span class="k">Süre</span><span class="input" style="padding:4px 8px;border-radius:8px">45 sn · 16 sahne</span><span class="lk">🔒</span>
+          <span class="k">Hook kalıbı</span><span class="input" style="padding:4px 8px;border-radius:8px">Soru + geri sayım</span><span class="lk off">🔓</span>
+        </div>
+        <div class="row" style="justify-content:flex-end"><span class="btn line sm">Vazgeç</span><span class="btn violet sm">Stil olarak kaydet…</span></div>
+      </div>
+    </div>
+
+    <div data-p="oner" hidden style="margin-top:10px">
+      <div class="dim" style="font-size:11px;margin-bottom:6px">Konuyu yaz, AI 3 stil önerir (ücretsiz · abonelik). Kayıtlı stiller ve yeni taslak stil karışık gelir.</div>
+      <div class="alt">
+        <div class="card"><div class="cover" style="background:linear-gradient(115deg,rgba(47,230,216,.5) 0 40%,transparent 40% 60%,rgba(255,122,26,.5) 60%),#1b2a4e"></div><span class="h">Boğaz Düellosu</span><div class="dim" style="font-size:10.5px">%92 uyum · kayıtlı</div></div>
+        <div class="card"><div class="cover" style="background:linear-gradient(180deg,#1e293b,#7c3aed)"></div><span class="h">Güç sıralaması</span><div class="dim" style="font-size:10.5px">taslak · 5→1 geri sayım</div></div>
+        <div class="card"><div class="cover" style="background:linear-gradient(180deg,#3f1d1d,#f59e0b)"></div><span class="h">Efsane anlatısı</span><div class="dim" style="font-size:10.5px">taslak · yavaş, anlatıcılı</div></div>
+      </div>
+    </div>
+
+    <div data-p="reel" hidden style="margin-top:10px">
+      <div class="drop">Reel bağlantısı ya da kendi video dosyan<br><span class="dim" style="font-size:10.5px">Gemini 4 Argon (agy) izler → zaman damgalı kanıt listesi → Claude stil kartına çevirir (09 §2)</span></div>
+      <div class="row wf" style="gap:6px;margin-top:8px"><span class="badge b-free">abonelik</span><span class="badge b-warn">yalnız tarif çıkarılır</span><span class="badge b-info">tıklamayla · agy</span></div>
+    </div>
+
+    <div data-p="serbest" hidden style="margin-top:10px">
+      <div class="card" style="font-size:11px"><span class="h">Stilsiz mod:</span> <span class="muted">AI tempo, sahne sayısı ve hook'u konudan kendisi seçer. Doğrulama bandında yalnız "toplam süre" ve "yazı güvenli alanda" kalır; vuruş ızgarası ve drop kontrolü kapanır. Sonuç beğenilirse "Bu planı stil olarak kaydet".</span></div>
+    </div>
+  </div>
+
+  <div class="lbl" style="margin-top:14px">Konu</div>
+  <div class="input ta">Poyraz (Avrupa, rüzgâr) vs Lodos (Asya, ateş), 15 Temmuz Şehitler Köprüsü'nde gün batımı düellosu<mark>; sonunda köprü kulesinin tepesinde mor ışıklı gizemli üçüncü figür, seri kancası</mark>.<span style="color:var(--v400)">▍</span></div>
+  <div class="tool">
+    <span class="enh">✨ Enhance <kbd>⌘⇧E</kbd></span><span class="btn line sm">✓ Kabul</span><span class="btn line sm">↺ Reddet</span>
+    <span class="dim" style="font-size:10.5px">topic.enhance · fark yeşil</span>
+  </div>
+  <div class="row wf" style="gap:6px;margin-top:8px"><span class="dim" style="font-size:10.5px">Hook:</span><span class="chip add">AVRUPA mı ASYA mı?</span><span class="chip add">Boğaz kimin?</span><span class="chip add">Köprüde tek kişi kalır</span><span class="chip" style="color:var(--emer)">risk: yok ✓</span></div>
+
+  <div class="g2" style="margin-top:14px">
+    <div><div class="lbl">Süre</div><div class="seg" data-tabs><span>15</span><span class="on">30 sn</span><span>45</span><span>60</span></div><div class="dim" style="font-size:10.5px;margin-top:4px">≈ 12 sahne · video sahne sayısını plan önerir, sen değiştirirsin</div></div>
+    <div><div class="lbl">Bütçe tavanı (isteğe bağlı)</div><div class="seg" data-tabs><span>Yok</span><span class="on">$10</span><span>$20</span></div><div class="dim" style="font-size:10.5px;margin-top:4px">Aşılacaksa onay düğmesi amber olur</div></div>
+  </div>
+
+  <div class="lbl" style="margin-top:14px">Planı kim yazsın? · hepsi abonelikle, ücretsiz</div>
+  <div class="prov">
+    <div class="card sel"><span class="av" style="background:rgba(217,119,87,.18);color:#e8a184">C</span><div><span class="h">Claude</span> <span class="badge b-free">abonelik</span><div class="dim" style="font-size:10.5px">Yerel Claude CLI · bugün bağlı</div></div></div>
+    <div class="card"><span class="av" style="background:rgba(66,133,244,.18);color:#8ab4f8">G</span><div><span class="h">Gemini</span> <span class="badge b-free">Google AI Pro</span><div class="dim" style="font-size:10.5px">agy · varsayılan kapalı · yalnız tıklamayla</div></div></div>
+  </div>
+  <div class="row wf" style="margin-top:8px;gap:10px">
+    <div class="seg" data-tabs><span>Tek AI</span><span class="on">Karşılaştır</span><span>Birleştir</span></div>
+    <span class="row" style="gap:6px"><span class="sw on"></span><span style="font-size:11px">Eleştirmen (Claude, ≤1 tur)</span></span>
+  </div>
+  <div class="flow"><span class="n">Claude taslak ×2 (farklı açı)</span><span class="ar">→</span><span class="n">kod kontrolü</span><span class="ar">→</span><span class="n">eleştiri: bulgu listesi</span><span class="ar">→</span><span class="n">Claude düzeltir</span><span class="ar">→</span><span class="n">yan yana sen seç</span><span class="dim">· Gemini plan B / eleştiri: plan ekranında düğmeyle</span></div>
+
+  <div class="row between wf" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+    <span class="dim">Ücretsiz · abonelik · ≈ 4–7 CLI çağrısı, 1–2 dk (ölçülmedi)</span>
+    <span class="btn lime">Planı oluştur →</span>
+  </div>
+</section>
+
+<!-- ═════════ 3. PLAN İNCELEME ═════════ -->
+<section class="screen" aria-label="Plan inceleme">
+  <div class="tag"><b>3</b>Plan inceleme · video/durağan anahtarı · canlı maliyet · AI yardımı</div>
+  <div class="fhead"><div class="row"><span class="btn" style="padding-left:0">←</span><span class="h2">Boğaz Düellosu #1 — Poyraz vs Lodos</span></div><div class="seg" data-tabs><span>Plan A</span><span>Plan B</span><span class="on">Birleşik</span></div></div>
+  <nav class="stepper"><span class="step done"><i>✓</i>Kurulum</span><span class="link done go"></span><span class="step now"><i>2</i>Plan</span><span class="link"></span><span class="step"><i>3</i>Kareler</span><span class="link"></span><span class="step"><i>4</i>Video</span><span class="link"></span><span class="step"><i>5</i>Ses</span><span class="link"></span><span class="step"><i>6</i>Montaj</span><span class="link"></span><span class="step"><i>7</i>Bitti</span></nav>
+
+  <div class="costbar" id="cost">
+    <div><div class="lbl" style="margin:0">Tahmini bölüm maliyeti</div><span class="big" id="total">$4,70</span> <span class="dim" style="font-size:10.5px">örnek fiyat</span></div>
+    <div class="col" style="gap:4px">
+      <div class="stack"><span id="sImg" style="flex:0.95;background:var(--v500)"></span><span id="sVid" style="flex:3.75;background:var(--cyan)"></span><span style="flex:5.3;background:transparent"></span></div>
+      <div class="dim" style="font-size:10.5px"><span style="color:var(--v300)">■</span> 15 görsel $0,95 · <span style="color:var(--cyan)">■</span> <span id="nv">3</span> video <span id="vv">$3,75</span> · tavan $10</div>
+    </div>
+    <span class="badge b-info" id="vhint">Video 3 · öneri 3–4</span>
+  </div>
+
+  <div class="split">
+    <div>
+      <div class="card" style="padding:4px" id="scenes">
+        <div class="scene"><span class="no">01</span><span class="dim">2,0 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">AVRUPA mı ASYA mı?</span><div class="vo">"Boğaz'da bu akşam sadece biri kalacak!"</div></div><div class="row"><span class="vt" data-v="1" title="AI önerisi: video (hook)"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">+$1,25</span></div></div>
+        <div class="scene"><span class="no">02</span><span class="dim">2,5 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">POYRAZ · AVRUPA</span><div class="vo">"Avrupa yakasından… rüzgârın efendisi, Poyraz!"</div></div><div class="row"><span class="vt" data-v="0"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">ken-burns</span></div></div>
+        <div class="scene"><span class="no">04</span><span class="dim">2,0 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">RÜZGÂR vs ATEŞ</span><div class="vo">"Rüzgâr mı, ateş mi?"</div></div><div class="row"><span class="vt" data-v="0"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">zoom-punch</span></div></div>
+        <div class="scene open"><span class="no" style="color:var(--v300)">05</span><span class="dim">2,5 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">Kablolarda ilk çarpışma</span><div class="vo">"Ve köprünün tam ortasında!"</div></div><div class="row"><span class="vt" data-v="1"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">+$1,25</span></div>
+          <div class="xp">
+            <div class="lbl">Kare prompt'u · kütüphane etiketleri renkli</div>
+            <div class="pr"><span class="tok">tracking side shot</span> along one main cable of the Bosphorus Bridge, <span class="tok">24mm wide lens</span>: Poyraz sprints down from the European tower, Lodos sprints up from the Asian side, <span class="tok fx">speed lines</span> <span class="tok fx">smear frames</span>, <span class="tok l">sunset rim light</span>, vapur far beneath.</div>
+            <div class="row wf" style="gap:6px;margin-top:8px"><span class="enh">✨ Enhance</span><span class="btn line sm">⟲ 3 alternatif yaz <span class="badge b-free">ücretsiz</span></span><span class="btn line sm">🖼 Alternatif kare <span class="dim">≈ $0,06 · onaylı</span></span></div>
+            <div class="altrow"><div class="sel">A · kamera: kablo boyunca takip</div><div>B · kompozisyon: sudan yukarı</div><div>C · tempo: temasta donma</div></div>
+            <div class="critic"><span class="h" style="color:var(--v300)">Eleştirmen · Claude</span> <span class="badge b-warn">major</span> <span class="badge b-info">minor</span> <span class="chip add" style="margin-left:4px">Gemini'ye eleştirt ↗</span>
+              <div class="row between"><span>İki karakter aynı karede + hızlı hareket: kimlik kayma riski (06 §1).</span><span class="btn line sm">Son kare ekle</span></div>
+              <div class="row between"><span>"24mm" ile "tracking side" birlikte kabloyu bükebilir.</span><span class="btn line sm">Uygula</span><span class="btn sm dim">Yoksay</span></div>
+            </div>
+            <div class="cons"><span class="chip"><span class="dot" style="background:var(--poyraz)"></span>Poyraz 5/5 çapa ✓</span><span class="chip" style="border-color:rgba(251,191,36,.35);color:var(--amber)"><span class="dot" style="background:var(--lodos)"></span>Lodos 4/5 · "amber eyes, mole" eksik</span><span class="chip add">+ Ekle</span><span class="btn violet sm">Klip denetçisi →</span></div>
+          </div>
+        </div>
+        <div class="scene"><span class="no">07</span><span class="dim">2,5 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">Lodos vapura çakıldı</span><div class="vo">"Lodos vapura çakıldı!"</div></div><div class="row"><span class="vt" data-v="0"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">shake</span></div></div>
+        <div class="scene"><span class="no">09</span><span class="dim">3,0 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">Su üstünde final</span><div class="vo">"Lodos geri dönüyor!"</div></div><div class="row"><span class="vt" data-v="1"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">+$1,25</span></div></div>
+        <div class="scene"><span class="no">11</span><span class="dim">3,0 sn</span><span class="th"></span><div style="min-width:0"><span class="ost">KİM KAZANDI?</span><div class="vo">"İkisi de ayakta…" <span class="badge b-info">AI: video adayı</span></div></div><div class="row"><span class="vt" data-v="0"><span class="a">▶ Video</span><span class="b">▢ Durağan</span></span><span class="dlt">ken-burns</span></div></div>
+      </div>
+      <p class="note">Anahtara tıkla: maliyet ve çubuk canlı güncellenir (0..N video). 3–4 yalnız öneri; 0 da 12 de geçerli. Satırlar kısaltıldı (12 sahnenin 7'si).</p>
+    </div>
+
+    <aside class="card lib">
+      <div class="row between"><span class="h">Prompt kütüphanesi</span><kbd>L</kbd></div>
+      <div class="input" style="padding:4px 8px;border-radius:8px;margin:6px 0;font-size:11px;color:var(--t5)">⌕ ara: orbit, rim…</div>
+      <div class="tabs"><span class="chip on">Kamera</span><span class="chip">Lens</span><span class="chip">Işık</span><span class="chip">Anime FX</span><span class="chip">Kurgu</span></div>
+      <div class="it"><span>Crash zoom</span><small>ani yaklaşma</small></div>
+      <div class="it"><span>Orbit ≤90°</span><small>Seedance: çalıştı ✓</small></div>
+      <div class="it"><span>Tracking side</span><small>✓ s05'te</small></div>
+      <div class="it"><span>Low angle hero</span><small>alttan kahraman</small></div>
+      <div class="it"><span>Whip pan</span><small>geçiş bulanığı</small></div>
+            <div class="hr" style="margin:6px 0"></div>
+      <div class="dim" style="font-size:10.5px">Tıkla → seçili sahneye etiket eklenir; video sahnesinde videoPrompt'a, durağanda imagePrompt'a.</div>
+      <div class="chip add" style="margin-top:6px">⇪ Paket içe aktar (yakında)</div>
+    </aside>
+  </div>
+</section>
+
+<!-- ═════════ 4. KLİP DENETÇİSİ ═════════ -->
+<section class="screen" aria-label="Klip denetçisi">
+  <div class="tag"><b>4</b>Klip denetçisi · s05 · üretmeden önce gör, tek klibi yeniden üret</div>
+  <div class="insp">
+    <div class="col" style="align-items:center">
+      <div class="player" aria-label="Animatik önizleme">
+        <div class="bg"></div><div class="cable"></div><div class="fa"></div><div class="fb"></div><div class="flash"></div>
+        <span class="mv">Animatik · tracking →</span>
+        <div class="pctl"><div class="row between"><span>▶ 0:01,6</span><span>2,5 sn</span></div><div class="scrub"></div></div>
+      </div>
+      <div class="seg" data-tabs><span class="on">Hareket taslağı</span><span>v1 ↔ v2</span></div>
+      <div class="dim" style="font-size:10px;text-align:center">&lt;hyperframes-player&gt; · ücretsiz<br>kare + çizilen hareket yolu, çarpışmada flaş</div>
+    </div>
+    <div class="col">
+      <div class="row between wf"><div class="row"><span class="badge b-video">Video</span><span class="h">s05 · Kablolarda ilk çarpışma</span></div><span class="chip">Model: Seedance 2.5 · Wiro ▾</span></div>
+      <div><div class="lbl">Video prompt'u</div>
+        <div class="pr">Camera tracks alongside the main cable as both fighters run toward each other; glaive and gauntlet meet at mid-cable, the cable vibrates and the hangers twang; brief slow-motion at contact then sparks burst; <span class="tok">no camera rotation &gt; 30°</span></div>
+        <details><summary>Otomatik ön ek: stil + kimlik çapaları (Poyraz 5, Lodos 5) · negatif prompt</summary><pre class="mono">Modern Japanese anime key visual, cel-shaded… | silver-white swept-back undercut, ice-blue eyes… | NEG: text, watermark, extra limbs…</pre></details>
+      </div>
+      <div><div class="lbl">Referans görseller (modele gidenler)</div>
+        <div class="refs">
+          <div class="ref"><div class="im"></div>İlk kare<br><span style="color:var(--emer)">s05 v2 ✓</span></div>
+          <div class="ref"><div class="im e">＋</div>Son kare<br><span class="dim">s06'dan al</span></div>
+          <div class="ref"><div class="im" style="background:linear-gradient(170deg,#0e4a57,#2FE6D8)"></div>Poyraz<br><span class="dim">sayfa ✓</span></div>
+          <div class="ref"><div class="im" style="background:linear-gradient(170deg,#7a2e0e,#FF7A1A)"></div>Lodos<br><span class="dim">sayfa ✓</span></div>
+        </div>
+      </div>
+      <div><div class="lbl">Ayarlar</div>
+        <div class="sets">
+          <div><b>Süre</b>5 sn · kullanılan 2,5</div>
+          <div><b>Kırpma</b>1,2 → 3,7 sn</div>
+          <div><b>En-boy</b>9:16</div>
+          <div><b>Çözünürlük</b>720p</div>
+          <div><b>Seed</b>48213 🔒 <span class="faint">doğrulanmadı</span></div>
+          <div><b>Yerel ses</b>kapalı</div>
+          <div><b>Speed ramp</b>100→50→125%</div>
+        </div>
+      </div>
+      <details><summary>Wiro'ya gidecek istek gövdesi (salt okunur)</summary><pre class="mono">{ "model": "bytedance/seedance-2-5", "inputImage": "s05_v2.png",
+  "inputImageReference": ["poyraz_sheet.png","lodos_sheet.png"],
+  "duration": 5, "aspectRatio": "9:16", "resolution": "720p" }</pre></details>
+      <div class="row between wf">
+        <div class="ver"><span class="dim">Sürümler:</span><span style="color:var(--red)">v1 · yüz kaydı</span><span style="border-color:rgba(110,231,183,.4);color:var(--emer)">v2 ✓ seçili</span></div>
+        <div class="row"><span class="btn line sm">Durağana çevir</span><span class="btn lime">Bu klibi yeniden üret ≈ $1,25</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">Ücretli düğme yine onay diyaloğundan geçer (v1 §d). Alan adları <code>04-wiro-katalog.md</code>'den (inputImage, inputImageLast, inputImageReference); seed alanı katalogda yok → doğrulanmadı. Fiyat örnek.</p>
+</section>
+
+<!-- ═════════ 5. ÇALIŞMA ALANI DÜZENİ ═════════ -->
+<section class="screen" aria-label="Kalıcı önizlemeli çalışma alanı">
+  <div class="tag"><b>5</b>Çalışma alanı · sol adımlar · orta kalıcı önizleme · sağ denetçi</div>
+  <div class="ws">
+    <div class="vstep">
+      <div class="vs ok"><span class="s">✓</span><span>Kurulum</span></div>
+      <div class="vs ok"><span class="s">✓</span><span>Plan<small>v3 · 12 sahne</small></span></div>
+      <div class="vs now"><span class="s">3</span><span>Kareler<small>9/12 · 2 seçili</small></span></div>
+      <div class="vs wt"><span class="s">4</span><span>Video<small>onay bekliyor · 3 klip</small></span></div>
+      <div class="vs"><span class="s">5</span><span>Ses</span></div>
+      <div class="vs"><span class="s">6</span><span>Montaj</span></div>
+      <div class="vs"><span class="s">7</span><span>Bitti</span></div>
+      <div class="hr" style="margin:6px 0"></div>
+      <div class="dim" style="font-size:10px">Harcanan $0,68<br>Onaylanan $0,19<br>Kalan tahmin $3,83</div>
+    </div>
+    <div class="stage">
+      <div class="player"><div class="bg"></div><div class="cable"></div><div class="fa"></div><div class="fb"></div><div class="flash"></div><span class="mv">s05 · gerçek kare</span><div class="pctl"><div class="row between"><span>▶ 0:10,6</span><span>0:30</span></div><div class="scrub"></div></div></div>
+      <div class="seg" data-tabs><span class="on">Bölüm animatiği</span><span>Seçili sahne</span></div>
+      <div class="dim" style="font-size:10px;text-align:center">9 gerçek kare + 3 yer tutucu · ses: geçici TTS</div>
+    </div>
+    <div class="card" style="font-size:11px">
+      <div class="row between"><span class="h">s07 · kare</span><span class="badge b-warn">yeniden</span></div>
+      <div class="th ph" style="width:44px;margin:8px 0"></div>
+      <div class="dim">Lodos vapura çakıldı · shake</div>
+      <div class="cons"><span class="chip">Lodos 3/5 ⚠ · Gemini QA</span></div>
+      <div class="col" style="margin-top:8px;gap:5px"><span class="btn line sm">✨ Prompt'u iyileştir</span><span class="btn line sm">Klasörden seç</span><span class="btn violet sm">Yeniden üret ≈ $0,06</span></div>
+    </div>
+  </div>
+  <div class="film" aria-label="Sahne şeridi">
+    <span class="v"></span><span></span><span></span><span></span><span class="v ph"></span><span></span><span class="q sel"></span><span></span><span class="v"></span><span class="sel q"></span><span class="q"></span><span></span>
+  </div>
+  <div class="bulk"><span><b class="h">2 kare seçili</b> <span class="dim">· ⇧tık aralık, ⌘tık tek tek</span></span><div class="row"><span class="btn line sm">Onayla</span><span class="btn line sm">Durağan/Video</span><span class="btn violet sm">Yeniden üret ≈ $0,12</span></div></div>
+  <div class="toast">s07 karesi v2'ye döndü <span class="btn violet sm">Geri al ⌘Z</span></div>
+  <div class="keys"><span><kbd>J</kbd><kbd>K</kbd> önceki/sonraki sahne</span><span><kbd>Space</kbd> oynat</span><span><kbd>V</kbd> video/durağan</span><span><kbd>E</kbd> Enhance</span><span><kbd>A</kbd> onayla</span><span><kbd>R</kbd> yeniden üret</span><span><kbd>L</kbd> kütüphane</span><span><kbd>⌘Z</kbd> geri al</span><span><kbd>?</kbd> tümü</span></div>
+  <p class="note">Önizleme her adımda aynı yerde: plan aşamasında yer tutucu + yazı + geçici ses, kareler geldikçe gerçek görsel, klipler gelince video. Adım değişince orta alan soldan kayarak girer; önizleme yerinde kalır.</p>
+</section>
+
+<!-- ═════════ 6. MONTAJ ═════════ -->
+<section class="screen" aria-label="Montaj">
+  <div class="tag"><b>6</b>Montaj · gömülü HyperFrames editörü + AI ile düzenleme</div>
+  <div class="row between wf" style="margin-bottom:8px"><div class="seg" data-tabs><span class="on">Ayrı pencere (önerilen)</span><span>Panelde gömülü</span><span>Hafif düzenleme</span></div><div class="row"><span class="btn line sm">Taslak render</span><span class="btn lime">Son render →</span></div></div>
+  <div class="studio">
+    <div class="sbar"><span>hyperframes preview · 127.0.0.1:&lt;rastgele&gt; · yalnız düzenlerken açık</span><span>Kaydedildi ✓ · check: 0 uyarı</span></div>
+    <div class="sgrid">
+      <div><div class="lbl">Katmanlar</div><div class="layer on">hook-text</div><div class="layer">s01 video</div><div class="layer">s02 still · kb</div><div class="layer">captions</div><div class="layer">sfx · bass_hit</div></div>
+      <div style="display:grid;place-items:center"><div class="player" style="width:96px"><div class="bg"></div><div class="cable"></div><div class="fa"></div><div class="fb"></div><div class="flash"></div><span class="mv" style="font-size:8px">AVRUPA mı ASYA mı?</span></div></div>
+      <div><div class="lbl">Tasarım</div><div class="dim">Yazı: Anton-benzeri · 96px<br>Kontur 9px · üst %22<br>Vurgu: <span style="color:var(--poyraz)">AVRUPA</span> / <span style="color:var(--lodos)">ASYA</span><br>Giriş: punch 6 kare</div></div>
+    </div>
+    <div class="tl">
+      <div class="head"></div>
+      <div class="trk"><span>Görüntü</span><div class="lane"><span class="v" style="flex:2"></span><span style="flex:2.5"></span><span style="flex:2.5"></span><span style="flex:2"></span><span class="v" style="flex:2.5"></span><span style="flex:1.5"></span><span style="flex:2.5"></span><span style="flex:2.5"></span><span class="v" style="flex:3"></span><span style="flex:2.5"></span><span style="flex:3"></span><span style="flex:3.5"></span></div></div>
+      <div class="trk"><span>Yazı</span><div class="lane"><span class="tx" style="flex:2"></span><span style="flex:0;background:none"></span><span class="tx" style="flex:5"></span><span style="flex:8.5;background:none"></span><span class="tx" style="flex:2.5"></span><span style="flex:5.5;background:none"></span><span class="tx" style="flex:6.5"></span></div></div>
+      <div class="trk"><span>Seslendirme</span><div class="lane"><span class="vo" style="flex:2"></span><span style="flex:.3;background:none"></span><span class="vo" style="flex:4.6"></span><span style="flex:.4;background:none"></span><span class="vo" style="flex:5"></span><span style="flex:3;background:none"></span><span class="vo" style="flex:8"></span><span style="flex:1;background:none"></span><span class="vo" style="flex:5.7"></span></div></div>
+      <div class="trk"><span>SFX</span><div class="lane" style="justify-content:space-around"><span class="sx"></span><span class="sx"></span><span class="sx"></span><span class="sx"></span><span class="sx"></span><span class="sx"></span><span class="sx"></span></div></div>
+      <div class="trk"><span>Müzik</span><div class="lane"><span class="mu" style="flex:1"></span></div></div>
+    </div>
+    <div class="agent"><span class="badge b-free">abonelik</span><span class="in">Claude'a söyle: "hook yazısını 0,2 sn erken getir, ASYA turuncu kalsın"</span><span class="btn violet sm">Uygula ⏎</span></div>
+  </div>
+  <table class="pc">
+    <tr><th>Seçenek</th><th>Artı</th><th>Eksi</th></tr>
+    <tr><td><b class="h">Ayrı pencere</b></td><td>CSP'ye ve upstream dosyalara dokunmaz; 07'de WKWebView'da açıldığı doğrulandı; tam ekran alan.</td><td>Swift'te ikinci pencere; iki pencere arası odak; sunucuyu aç/kapat yönetimi.</td></tr>
+    <tr><td><b class="h">Panelde gömülü</b></td><td>Tek pencere, kalıcı önizlemeyle aynı yer; adım akışı kopmaz.</td><td><code>http.mjs:29</code> CSP'de <code>frame-src</code> açılmalı (upstream dosyası); preview sunucusunda kimlik doğrulama yok (07 §2.3).</td></tr>
+    <tr><td><b class="h">Hafif düzenleme</b></td><td>Bağımlılık yok; v1'deki kendi zaman çizelgemiz; oynatıcı yine &lt;hyperframes-player&gt;.</td><td>Katman/tasarım paneli yok; ince ayar için yine editör gerekir.</td></tr>
+  </table>
+</section>
+
+</div></div>
+<script>
+(function(){
+  var reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.querySelectorAll('[data-tabs]').forEach(function(g){
+    g.addEventListener('click',function(e){
+      var b=e.target.closest('span');if(!b||b.parentNode!==g)return;
+      g.querySelectorAll('span').forEach(function(x){x.classList.toggle('on',x===b)});
+      var host=g.closest('.tabsbox');if(!host||!b.dataset.t)return;
+      host.querySelectorAll('[data-p]').forEach(function(p){p.hidden=p.dataset.p!==b.dataset.t});
+    });
+  });
+  var IMG=0.95,CLIP=1.25,shown=4.70,total=document.getElementById('total');
+  function fmt(n){return '$'+n.toFixed(2).replace('.',',')}
+  function update(){
+    var n=document.querySelectorAll('#scenes .vt[data-v="1"]').length,goal=IMG+n*CLIP;
+    document.getElementById('nv').textContent=n;
+    document.getElementById('vv').textContent=fmt(n*CLIP);
+    document.getElementById('sVid').style.flexGrow=n*CLIP;
+    document.querySelector('#cost .stack span:last-child').style.flexGrow=Math.max(0,10-goal);
+    var h=document.getElementById('vhint');
+    h.textContent='Video '+n+(n>=3&&n<=4?' · öneri 3–4':n===0?' · slayt gösterisi':' · öneri 3–4 (bilgi)');
+    h.className='badge '+(goal>10?'b-warn':'b-info');
+    if(goal>10)h.textContent+=' · tavan aşılıyor';
+    if(reduce){shown=goal;total.textContent=fmt(goal);return}
+    var from=shown,t0=performance.now();
+    total.classList.remove('bump');void total.offsetWidth;total.classList.add('bump');
+    (function step(t){var k=Math.min(1,(t-t0)/400);shown=from+(goal-from)*k;total.textContent=fmt(shown);if(k<1)requestAnimationFrame(step)})(t0);
+  }
+  document.querySelectorAll('#scenes .vt').forEach(function(v){
+    v.addEventListener('click',function(){
+      v.dataset.v=v.dataset.v==='1'?'0':'1';
+      var d=v.parentNode.querySelector('.dlt');
+      if(v.dataset.v==='1'){d.dataset.m=d.textContent;d.textContent='+'+fmt(CLIP)}else{d.textContent=d.dataset.m&&d.dataset.m.charAt(0)!=='+'?d.dataset.m:'ken-burns'}
+      update();
+    });
+  });
+})();
+</script>
+</body>
+</html>
