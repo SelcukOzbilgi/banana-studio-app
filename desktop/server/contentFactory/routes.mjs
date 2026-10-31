@@ -3,6 +3,8 @@
 //   POST /api/content-factory-plan           start a plan run ({ projectId, mode?: 'plan'|'critique' })
 //   GET  /api/content-factory-plan?projectId progress / result of the latest run (polled)
 //   POST /api/content-factory-plan-cancel    stop the running plan ({ projectId })
+//   POST /api/content-factory-preview        compose a draft HyperFrames preview from the saved plan
+//                                            with placeholder frames ({ projectId }) → { preview: { url, … } }
 // The provider is the `contentFactory` Enhance badge slot saved in the store;
 // the critic switch is the project's `planner.critic`. Runners are injected,
 // so tests use fakes; production wires createClaudeRunner/createGeminiRunner.
@@ -13,6 +15,7 @@ import { resolveFormat } from './plan/formats/index.mjs';
 import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from './plan/providers.mjs';
 import { readProject, reviewVideoScenes, saveCritique, savePlanResult, seriesCharacters } from './planStore.mjs';
 import { enhanceTopic } from './topicEnhance.mjs';
+import { composePreviewDraft } from './previewDraft.mjs';
 
 const PROVIDER_BY_MODEL = { 'anthropic/claude-opus-5.5': 'claude', 'gemini-3.8-flash': 'gemini' };
 const MODEL_BY_PROVIDER = { claude: PLAN_CLAUDE_MODEL, gemini: PLAN_GEMINI_MODEL };
@@ -29,6 +32,9 @@ const ROUTE_MESSAGES = {
   no_plan: { tr: 'Eleştirilecek bir plan yok.', en: 'There is no plan to critique.' },
   conflict: { tr: 'Plan bu sırada değişti; eleştiri kaydedilmedi. Yeniden çalıştır.', en: 'The plan changed meanwhile; the critique was not saved. Run it again.' },
   unexpected: { tr: 'Plan kaydedilemedi.', en: 'The plan could not be saved.' },
+  runtime_missing: { tr: 'Önizleme için HyperFrames çalışma ortamı gerekli. Aşağıdaki karttan CLI\'ı kur.', en: 'The preview needs the HyperFrames runtime. Install the CLI from the card below.' },
+  preview_unavailable: { tr: 'Önizleme yalnız masaüstü uygulamasında çalışır.', en: 'The preview only works in the desktop app.' },
+  preview_failed: { tr: 'Taslak önizleme oluşturulamadı.', en: 'The draft preview could not be built.' },
 };
 const routeError = code => ({ code, ...ROUTE_MESSAGES[code] });
 const planErrorBody = error => error instanceof PlanError
@@ -47,9 +53,10 @@ const factoryLanguage = (workspace, requested) => LANGS.has(requested) ? request
  *   runners?: (req: any) => { runClaude?: Function, runGemini?: Function },
  *   clock?: { now(): number },
  *   log?: (line: string) => void,
+ *   preview?: { previews: { register(runId: string, dir: string): string }, dataDir: string, runtimeScriptPath: () => string|null },
  * }} options
  */
-export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHandler, runners, clock = { now: () => Date.now() }, log = line => console.info(line) }) {
+export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHandler, runners, clock = { now: () => Date.now() }, log = line => console.info(line), preview = null }) {
   const buildRunners = runners ?? (req => ({
     ...(claudeLocator ? { runClaude: createClaudeRunner({ locator: claudeLocator }) } : {}),
     ...(geminiHandler ? { runGemini: createGeminiRunner({ handler: geminiHandler, request: req }) } : {}),
@@ -196,8 +203,33 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     } finally { res.off?.('close', close); }
   }
 
+  /** Draft preview: local placeholder frames only, no provider or image calls. */
+  async function previewDraft(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    if (!await requireUser(req, res)) return;
+    const lang = factoryLanguage(workspace, req.body?.lang);
+    const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
+    if (!preview) return reject(503, 'preview_unavailable');
+    let project;
+    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+    if (!project) return reject(404, 'not_found');
+    if (!project.planState?.plan) return reject(409, 'no_plan');
+    try {
+      const result = composePreviewDraft({ project, dataDir: preview.dataDir, runtimeScriptPath: preview.runtimeScriptPath(), previews: preview.previews });
+      log(`[content-factory] preview status=done scenes=${result.sceneCount}`);
+      // The run id is stable per project; the query only makes the player reload a recomposed draft.
+      return res.status(200).json({ preview: { ...result, url: `${result.url}?v=${clock.now()}`, planRevision: project.planState.planRevision ?? null } });
+    } catch (error) {
+      if (error.code === 'runtime_missing') return reject(409, 'runtime_missing');
+      if (error.code === 'no_plan' || error.code === 'no_scenes') return reject(409, 'no_plan');
+      console.warn(`[content-factory] preview failed: ${error?.message ?? error}`);
+      return reject(500, 'preview_failed');
+    }
+  }
+
   return {
-    routes: { 'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel },
+    routes: { 'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel, 'content-factory-preview': previewDraft },
     /** Test hook: waits for a project's current run to settle. */
     settled: projectId => runs.get(projectId)?.done ?? Promise.resolve(),
   };

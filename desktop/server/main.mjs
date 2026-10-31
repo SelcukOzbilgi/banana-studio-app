@@ -60,7 +60,7 @@ routes['gemini-status']=async(req,res)=>{if(req.method==='GET')await claude.refr
 // Content Factory: HyperFrames runtime (confirmed installs only) and composed previews; orphaned render Chrome from a crash is cleaned once.
 const hyperframes=createHyperframesRuntime({appDataDir:launch.dataDirectory});void hyperframes.cleanupOrphans().catch(()=>{});
 routes['content-factory/hyperframes-runtime']=hyperframes.route;const previews=createPreviewRegistry();
-Object.assign(routes,createContentFactoryRoutes({workspace,claudeLocator:claude,geminiHandler:geminiGenerate}).routes);
+Object.assign(routes,createContentFactoryRoutes({workspace,claudeLocator:claude,geminiHandler:geminiGenerate,preview:{previews,dataDir:launch.dataDirectory,runtimeScriptPath:()=>hyperframes.layout.runtimeScriptPath}}).routes);
 routes['wiro-models']=createWiroCatalog({workspace,post:(path,body)=>wiroPost(path,body)});
 routes['seedance-video']=async(req,res)=>{
  if(req.method==='POST'){
