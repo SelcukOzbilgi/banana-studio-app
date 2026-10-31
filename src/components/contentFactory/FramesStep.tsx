@@ -157,7 +157,7 @@ export function FramesStep({ language, projectId, plan, production, cart, onEdit
   </div>;
 }
 
-function Thumb({ url, state, ratio, language }: { url: string | null; state: ItemState; ratio: string; language: FactoryLanguage }) {
+export function Thumb({ url, state, ratio, language }: { url: string | null; state: ItemState; ratio: string; language: FactoryLanguage }) {
   return <span className="relative block w-full bg-[#0b0f15]" style={{ aspectRatio: ratio }}>
     {url ? <img src={url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
       : <span className="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(135deg,rgba(255,255,255,0.03)_0_8px,transparent_8px_16px)] text-gray-600">
@@ -168,7 +168,7 @@ function Thumb({ url, state, ratio, language }: { url: string | null; state: Ite
 }
 
 /** Status line under an item: wait reason, error, cost (estimate → actual) and whether a failure was charged. */
-function ItemStatus({ language, item }: { language: FactoryLanguage; item: ProductionItem | undefined }) {
+export function ItemStatus({ language, item }: { language: FactoryLanguage; item: ProductionItem | undefined }) {
   const latest = latestAttempt(item);
   if (!latest) return null;
   const shown = shownAttempt(item);
@@ -181,7 +181,7 @@ function ItemStatus({ language, item }: { language: FactoryLanguage; item: Produ
   </div>;
 }
 
-function VersionStrip({ language, item, production }: { language: FactoryLanguage; item: ProductionItem | undefined; production: ProductionController }) {
+export function VersionStrip({ language, item, production }: { language: FactoryLanguage; item: ProductionItem | undefined; production: ProductionController }) {
   const versions = item ? finishedAttempts(item) : [];
   if (versions.length < 2) return null;
   const shown = shownAttempt(item);
