@@ -11,6 +11,7 @@ import { createClaudeStatusHandler, createClaudeTextHandler } from './claudeText
 import { createJobLoop } from './jobLoop.mjs';
 import { createWiroCatalog } from './wiroCatalog.mjs';
 import { createContentFactoryRoutes } from './contentFactory/routes.mjs';
+import { createFactoryProduction } from './contentFactory/generate/index.mjs';
 import { createPreviewRegistry } from './contentFactory/hyperframes/preview.mjs';
 import { createHyperframesRuntime } from './contentFactory/hyperframes/runtime.mjs';
 import { wiroPost } from '../../api/_lib/wiro.ts';
@@ -75,11 +76,13 @@ routes['seedance-video']=async(req,res)=>{
 for(const [name,provider] of [['fal-image-generate','fal'],['fal-h3-video','fal'],['fal-video-scale','fal'],['evolink-generate','evolink']]){
  const original=routes[name];routes[name]=async(req,res)=>{if(req.method==='POST'){try{req.body=await prepareMedia(provider,req.body);}catch(error){return res.status(400).json({error:error.message});}}return original(req,res);};
 }
+// Content Factory production: approval-gated stills and clips through the image queue and the Seedance route above.
+const factory=createFactoryProduction({workspace,enqueue:routes['openai-image-enqueue'],seedance:routes['seedance-video'],wake});Object.assign(routes,factory.routes);
 const root=launch.webRoot || path.join(path.dirname(fileURLToPath(import.meta.url)),'web');
 const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,routes,onWake:wake,previews});
 process.env.SUPABASE_URL=http.origin;
 process.stdout.write(JSON.stringify({event:'ready',origin:http.origin})+'\n');
-const timer=setInterval(wake,5_000);wake();
+const timer=setInterval(wake,5_000);wake();factory.core.start();
 io.on('line',line=>{try{const message=JSON.parse(line);if(message.action==='keys')updateKeys(message.keys);if(message.action==='shutdown')void shutdown();}catch{ /* Do not log configuration or credentials. */ }});
 const shutdown=async()=>{if(closing)return;closing=true;jobs.close();clearInterval(timer);await http.close();workspace.close();process.exit(0);};
 io.on('close',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());process.on('SIGINT',()=>void shutdown());

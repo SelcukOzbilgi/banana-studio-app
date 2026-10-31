@@ -21,6 +21,10 @@ import { BlockerHint, Segmented } from './ui';
 import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
+import { phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { FramesStep } from './FramesStep';
+import { CartDialog } from './CartDialog';
+import { useCart, useProduction } from './useProduction';
 
 const BAR_FALLBACK_PX = 53;
 /** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
@@ -72,7 +76,12 @@ export default function ContentFactoryPanel() {
   const planCost = editor.plan ? estimatePlanCost(editor.plan, prices, draft.fields.budgetCapUsd) : null;
   const capUsd = getBudgetCapUsd(draft.fields);
   const overByUsd = planCost ? budgetOverage(planCost.totalUsd, capUsd) : null;
-  const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd };
+  // Production (step 3 on): real spent/approved numbers from the generation core; the cart and its approval dialog.
+  const production = useProduction(projectId, language, planState?.plan ? planState.planRevision : null);
+  const cart = useCart(projectId, language, view => { production.setView(view); void draft.refreshProject(); });
+  const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd, production: railNumbers(production.view) };
+  const stillProgress = phaseProgress(production.view, 'stills');
+  const railSubtitle = stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : undefined;
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -232,11 +241,11 @@ export default function ContentFactoryPanel() {
 
     <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)]">
       <div className="cf-scroll hidden min-h-0 overflow-y-auto border-r border-white/[0.07] p-3 md:block">
-        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} />
+        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} />
       </div>
       <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_var(--cf-aside)] lg:overflow-hidden">
         <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
-          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} /></div>
+          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} /></div>
           <div key={viewing} className="cf-step-in mx-auto max-w-[1040px]">
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
@@ -260,11 +269,13 @@ export default function ContentFactoryPanel() {
                     onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
-                  : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+                  : viewing === 'frames'
+                    ? <FramesStep language={language} projectId={projectId} plan={editor.plan} production={production} cart={cart} onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} />
+                    : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} clock={clock}
+          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={stillsKey(production.view)} clock={clock}
             fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} cost={railCost} />
         </aside>
@@ -275,6 +286,7 @@ export default function ContentFactoryPanel() {
       <span className="hidden w-[172px] shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
       <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={previewDuration} clock={clock} /></div>
     </footer>
+    <CartDialog language={language} cart={cart} />
     </div>
   </div>;
 }
