@@ -27,7 +27,21 @@ export function useMontage(projectId: string | null, language: FactoryLanguage, 
   const pendingRef = useRef<MontageEdits | null>(null);
   const editsRef = useRef<MontageEdits | null>(null);
 
-  useEffect(() => { setView(null); setEdits(null); setError(null); setNoPlan(false); revisionRef.current = null; pendingRef.current = null; editsRef.current = null; }, [projectId]);
+  /** The save in flight, resolving to the revision it produced (null if it failed). */
+  const savingRef = useRef<Promise<number | null> | null>(null);
+
+  useEffect(() => {
+    setView(null); setEdits(null); setError(null); setNoPlan(false); revisionRef.current = null; pendingRef.current = null; editsRef.current = null;
+    // Closing the panel or switching episodes inside the debounce window still saves the last edit (after any save in flight).
+    return () => {
+      const pending = pendingRef.current, revision = revisionRef.current, inflight = savingRef.current, lang = languageRef.current;
+      if (!projectId || !pending) return;
+      void (async () => {
+        const base = inflight ? await inflight : revision;
+        if (base != null) await saveMontageEdits(projectId, pending, base, lang).catch(() => undefined);
+      })();
+    };
+  }, [projectId]);
 
   const adopt = useCallback((next: MontageView) => {
     setView(next);
@@ -58,28 +72,44 @@ export function useMontage(projectId: string | null, language: FactoryLanguage, 
     return () => { abort.abort(); window.clearTimeout(timer); };
   }, [projectId, enabled, running, nonce, adopt]);
 
-  // Debounced save of the latest local edits.
-  useEffect(() => {
-    if (saveState !== 'pending' || !projectId) return;
-    const timer = window.setTimeout(async () => {
-      const toSave = pendingRef.current;
-      if (!toSave || revisionRef.current == null) return;
+  /**
+   * Saves the latest local edits on top of the last saved revision. One save at
+   * a time: an edit made while a save runs waits for it and goes out with the
+   * revision it produced (never a stale one). Resolves false if the save failed.
+   */
+  const flush = useCallback(async (): Promise<boolean> => {
+    while (savingRef.current) await savingRef.current;
+    const id = projectRef.current, toSave = pendingRef.current, base = revisionRef.current;
+    if (!id || !toSave) return true;
+    if (base == null) return false;
+    const run = (async (): Promise<number | null> => {
       setSaveState('saving');
       try {
-        const next = await saveMontageEdits(projectId, toSave, revisionRef.current, languageRef.current);
-        if (projectRef.current !== projectId) return;
+        const next = await saveMontageEdits(id, toSave, base, languageRef.current);
+        if (projectRef.current !== id) return next.revision;
         if (pendingRef.current === toSave) pendingRef.current = null;
         // Keep the local edits (a text being typed keeps its trailing space); only the view and revision move on.
         setView(next); revisionRef.current = next.revision;
         setSaveState(pendingRef.current ? 'pending' : 'saved'); setError(null);
+        return next.revision;
       } catch (reason) {
+        if (projectRef.current !== id) return null;
         if (reason instanceof MontageRequestError && reason.code === 'conflict') { pendingRef.current = null; setNonce(n => n + 1); }
         setSaveState('error');
         setError(requestErrorText(reason, languageRef.current, t(languageRef.current, 'montage.error')));
+        return null;
       }
-    }, SAVE_DEBOUNCE_MS);
+    })();
+    savingRef.current = run;
+    try { return (await run) != null; } finally { if (savingRef.current === run) savingRef.current = null; }
+  }, []);
+
+  // Debounced save of the latest local edits.
+  useEffect(() => {
+    if (saveState !== 'pending' || !projectId) return;
+    const timer = window.setTimeout(() => { void flush(); }, SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [saveState, edits, projectId, adopt]);
+  }, [saveState, edits, projectId, flush]);
 
   const edit = useCallback((change: (current: MontageEdits) => MontageEdits) => {
     const current = editsRef.current;
@@ -101,14 +131,19 @@ export function useMontage(projectId: string | null, language: FactoryLanguage, 
     }
   }, [adopt]);
 
-  const render = useCallback((quality: RenderQuality, source: RenderSource = 'timeline') => act(id => startMontageRender(id, quality, source, languageRef.current)), [act]);
+  // A render reads the stored montage: pending edits are saved first, so the MP4 matches the screen.
+  const render = useCallback(async (quality: RenderQuality, source: RenderSource = 'timeline') => {
+    if (!await flush()) return false;
+    return act(id => startMontageRender(id, quality, source, languageRef.current));
+  }, [act, flush]);
   const cancelRender = useCallback(() => act(id => cancelMontageRender(id, languageRef.current)), [act]);
-  const studio = useCallback((reset = false) => act(id => openInStudio(id, reset, languageRef.current)), [act]);
+  const studio = useCallback(async (reset = false) => (await flush()) && act(id => openInStudio(id, reset, languageRef.current)), [act, flush]);
   const critique = useCallback((provider: 'claude' | 'gemini', confirmUsd: number | null) => act(id => startMontageCritique(id, provider, confirmUsd, languageRef.current)), [act]);
   const cancelCritique = useCallback(() => act(id => cancelMontageCritique(id, languageRef.current)), [act]);
   const refresh = useCallback(() => setNonce(n => n + 1), []);
   const dismissError = useCallback(() => { setError(null); setErrorDetail(null); }, []);
 
-  return { view, edits, edit, saveState, error, errorDetail, dismissError, noPlan, refresh, adopt, render, cancelRender, studio, critique, cancelCritique };
+  // An unsaved episode has no montage yet: it shows the "plan first" state, never an endless load.
+  return { view, edits, edit, saveState, error, errorDetail, dismissError, noPlan: noPlan || !projectId, refresh, flush, adopt, render, cancelRender, studio, critique, cancelCritique };
 }
 export type MontageController = ReturnType<typeof useMontage>;

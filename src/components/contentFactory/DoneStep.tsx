@@ -7,7 +7,7 @@ import type { FinalSummary, RenderRecord } from '../../lib/contentFactory/montag
 import { requestErrorText } from '../../services/contentFactoryPlanService';
 import { duplicateEpisode, exportEpisodeFolder, finishEpisode, newSeriesEpisode, revealFinalVideo } from '../../services/contentFactoryMontageService';
 import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS } from './ui';
-import { MontageEmptyState } from './MontageStep';
+import { MontageEmptyState, MontageLoading } from './MontageStep';
 import type { MontageController } from './useMontage';
 
 interface DoneStepProps {
@@ -39,7 +39,7 @@ export function DoneStep({ language, projectId, montage, suggestions, onGoMontag
   const [showNew, setShowNew] = useState(false);
 
   if (montage.noPlan) return <MontageEmptyState language={language} title="montage.noPlanTitle" body="montage.noPlanBody" action="montage.goPlan" onAction={onGoPlan} />;
-  if (!view || !projectId) return <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'montage.loading')}</p>;
+  if (!view || !projectId) return <MontageLoading language={language} montage={montage} />;
 
   const run = async (name: string, action: () => Promise<void>) => {
     setBusy(name); setError(null); setNotice(null);
@@ -48,6 +48,8 @@ export function DoneStep({ language, projectId, montage, suggestions, onGoMontag
   const final = view.final;
   const finals = view.renders.filter(render => render.quality === 'final');
   const latestFinal = finals[0] ?? null;
+  // A final rendered after the saved one can be saved too (it replaces the episode's final; the old copy stays in the gallery).
+  const newerFinal = final && latestFinal && latestFinal.id !== final.renderId && !latestFinal.galleryId ? latestFinal : null;
   const save = (render: RenderRecord) => run('save', async () => { const result = await finishEpisode(projectId, render.id, language); montage.adopt(result.montage); });
 
   return <div className="space-y-4">
@@ -59,17 +61,9 @@ export function DoneStep({ language, projectId, montage, suggestions, onGoMontag
     {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-400/20 bg-amber-500/[0.08] px-3 py-2 text-[11.5px] text-amber-200"><AlertTriangle size={14} className="mt-px shrink-0" />{error}</div>}
     {notice && <p role="status" className="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.07] px-3 py-2 text-[11.5px] text-emerald-200">{notice}</p>}
 
+    {newerFinal && <SaveRenderCard language={language} render={newerFinal} busy={busy === 'save'} onSave={() => void save(newerFinal)} note="done.newerFinal" />}
     {final ? <FinalCard language={language} final={final} /> : latestFinal
-      ? <section className={`${CARD_CLASS} flex flex-wrap items-start gap-4 p-4`}>
-        {latestFinal.url && <video src={latestFinal.url} controls playsInline className="aspect-[9/16] w-[180px] rounded-lg border border-white/10 bg-black" />}
-        <div className="min-w-0 flex-1 space-y-2">
-          <p className="text-[12px] text-gray-300">{formatSeconds(language, latestFinal.durationSec)} · {latestFinal.sceneCount} {t(language, 'done.scenes').toLowerCase()} · {megabytes(latestFinal.bytes)}</p>
-          <button type="button" className={BUTTON_LIME} disabled={busy === 'save'} onClick={() => void save(latestFinal)}>
-            {busy === 'save' ? <Loader2 size={14} className="cf-spin" /> : <Save size={14} />}{t(language, busy === 'save' ? 'done.saving' : 'done.save')}
-          </button>
-          <p className="text-[10.5px] text-gray-500">{t(language, 'done.folderNote')}</p>
-        </div>
-      </section>
+      ? <SaveRenderCard language={language} render={latestFinal} busy={busy === 'save'} onSave={() => void save(latestFinal)} />
       : <section className="grid min-h-[200px] place-items-center rounded-2xl border border-dashed border-white/[0.09] bg-[#0f141b] p-8 text-center">
         <div className="max-w-[420px]">
           <h3 className="text-[15px] font-bold text-white">{t(language, 'done.noRenderTitle')}</h3>
@@ -124,6 +118,20 @@ export function DoneStep({ language, projectId, montage, suggestions, onGoMontag
       </li>)}</ul>
     </details>}
   </div>;
+}
+
+function SaveRenderCard({ language, render, busy, onSave, note }: { language: FactoryLanguage; render: RenderRecord; busy: boolean; onSave: () => void; note?: MessageKey }) {
+  return <section className={`${CARD_CLASS} flex flex-wrap items-start gap-4 p-4`}>
+    {render.url && <video src={render.url} controls playsInline className="aspect-[9/16] w-[180px] rounded-lg border border-white/10 bg-black" />}
+    <div className="min-w-0 flex-1 space-y-2">
+      {note && <p className="text-[12px] font-semibold text-violet-200">{t(language, note)}</p>}
+      <p className="text-[12px] text-gray-300">{formatSeconds(language, render.durationSec)} · {render.sceneCount} {t(language, 'done.scenes').toLowerCase()} · {megabytes(render.bytes)}</p>
+      <button type="button" className={BUTTON_LIME} disabled={busy} onClick={onSave}>
+        {busy ? <Loader2 size={14} className="cf-spin" /> : <Save size={14} />}{t(language, busy ? 'done.saving' : 'done.save')}
+      </button>
+      <p className="text-[10.5px] text-gray-500">{t(language, 'done.folderNote')}</p>
+    </div>
+  </section>;
 }
 
 function FinalCard({ language, final }: { language: FactoryLanguage; final: FinalSummary }) {

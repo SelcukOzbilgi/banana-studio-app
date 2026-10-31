@@ -39,7 +39,7 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoAudio
   const [confirmGemini, setConfirmGemini] = useState(false);
 
   if (montage.noPlan) return <EmptyState language={language} title="montage.noPlanTitle" body="montage.noPlanBody" action="montage.goPlan" onAction={onGoPlan} />;
-  if (!view || !edits) return <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'montage.loading')}</p>;
+  if (!view || !edits) return <MontageLoading language={language} montage={montage} />;
 
   const sceneIds = view.scenes.map(scene => scene.sceneId);
   // Local edits show at once; the server's answer (clamps, warnings, thumbnails) follows the debounced save.
@@ -145,6 +145,15 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoAudio
       <CriticCard language={language} montage={montage} confirmGemini={confirmGemini} setConfirmGemini={setConfirmGemini} onSelectScene={setOpen} />
     </div>
   </div>;
+}
+
+/** Before the first montage read: a spinner, or the failure with a retry (never an endless load). */
+export function MontageLoading({ language, montage }: { language: FactoryLanguage; montage: MontageController }) {
+  if (montage.error) return <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-400/20 bg-amber-500/[0.08] px-3 py-2.5 text-[11.5px] text-amber-200">
+    <AlertTriangle size={14} className="mt-px shrink-0" /><span className="min-w-0 flex-1">{montage.error}</span>
+    <button type="button" onClick={() => { montage.dismissError(); montage.refresh(); }} className="shrink-0 rounded-md border border-amber-300/30 px-2 py-0.5 text-[11.5px] hover:bg-amber-500/10">{t(language, 'montage.retry')}</button>
+  </div>;
+  return <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'montage.loading')}</p>;
 }
 
 function EmptyState({ language, title, body, action, onAction }: { language: FactoryLanguage; title: MessageKey; body: MessageKey; action: MessageKey; onAction: () => void }) {
@@ -315,7 +324,7 @@ function CriticCard({ language, montage, confirmGemini, setConfirmGemini, onSele
   const critique = view.critique;
   const price = formatUsd(language, view.critic.geminiEstimateUsd);
   const geminiBlocker = running ? t(language, 'montage.critic.busy') : !view.critic.gemini ? t(language, 'montage.critic.noGemini') : null;
-  const claudeBlocker = running ? t(language, 'montage.critic.busy') : !view.critic.claude ? t(language, 'montage.error') : null;
+  const claudeBlocker = running ? t(language, 'montage.critic.busy') : !view.critic.claude ? t(language, 'montage.critic.noClaude') : null;
   return <section className={`${CARD_CLASS} space-y-2.5 p-4`}>
     <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-white"><MessageSquareText size={14} className="text-violet-300" />{t(language, 'montage.critic.title')}</h3>
     <p className="text-[11.5px] leading-relaxed text-gray-400">{t(language, 'montage.critic.body')}</p>
@@ -327,6 +336,7 @@ function CriticCard({ language, montage, confirmGemini, setConfirmGemini, onSele
         {t(language, 'montage.critic.gemini')}<Badge tone="warn">{t(language, 'montage.critic.paid', { price })}</Badge>
       </button>
     </div>
+    {claudeBlocker && !running && <BlockerHint text={claudeBlocker} />}
     {geminiBlocker && !running && <BlockerHint text={geminiBlocker} onFix={!view.critic.gemini ? () => postNativeAction('keys') : null} />}
     {confirmGemini && !geminiBlocker && <div role="alertdialog" aria-label={t(language, 'montage.critic.gemini')} className="rounded-xl border border-amber-400/25 bg-amber-500/[0.07] p-3 text-[11.5px] text-amber-100">
       <p>{t(language, 'montage.critic.confirm', { price })}</p>
