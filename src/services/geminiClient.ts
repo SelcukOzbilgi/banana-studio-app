@@ -13,6 +13,8 @@ export interface TextTaskOptions {
   thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
   /** Called once the route is chosen, before submission, so the UI can name the actual provider. */
   onProvider?: (provider: AIProvider) => void;
+  /** Fork: pins one route for this task instead of the per-model AI settings choice. */
+  providerChoice?: AIProvider;
 }
 
 // Re-export the constants we previously pulled in from @google/genai so
@@ -164,7 +166,7 @@ const generateContent = async (
  * function so the API key never reaches the browser.
  */
 const routeTextContent = async (request: GenerateContentRequest, options?: TextTaskOptions) => {
-  const provider = await selectProvider(request.model, options?.signal);
+  const provider = await selectProvider(request.model, options?.signal, options?.providerChoice);
   const config = request.config as any;
   const video = (request.contents as any)?.parts?.some((part: any) => part.fileData);
   const normalized = { ...request,

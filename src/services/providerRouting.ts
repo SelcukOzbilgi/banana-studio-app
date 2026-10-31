@@ -1,5 +1,6 @@
 import { supabase } from './authService';
-import { resolveProvider, type ProviderAvailability, type ProviderChoice } from '../lib/providers';
+import { resolveProvider, type AIProvider, type ProviderAvailability, type ProviderChoice } from '../lib/providers';
+import { pinnedProviderUnavailableMessage } from '../lib/prompts/enhanceModel';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 
 // Preferences contain only route names. Credentials stay in the native vault/server.
@@ -32,7 +33,10 @@ export async function getProviderAvailability(signal?: AbortSignal): Promise<Pro
   if (!response.ok) throw new Error('Provider availability could not be checked. No generation was submitted.');
   return (await response.json()).providers || {};
 }
-export async function selectProvider(model: string, signal?: AbortSignal) {
-  const [preferences, available] = await Promise.all([getProviderPreferences(), getProviderAvailability(signal)]);
-  return resolveProvider(model, preferences[model], available);
+/** Fork: `choice` is an Enhance badge's pinned route; it skips AI settings and its error names the badge. */
+export async function selectProvider(model: string, signal?: AbortSignal, choice?: AIProvider) {
+  const [preferences, available] = await Promise.all([choice ? {} as Record<string, ProviderChoice> : getProviderPreferences(), getProviderAvailability(signal)]);
+  const pinnedError = choice && !available[choice] ? pinnedProviderUnavailableMessage(choice) : null;
+  if (pinnedError) throw new Error(pinnedError);
+  return resolveProvider(model, choice ?? preferences[model], available);
 }

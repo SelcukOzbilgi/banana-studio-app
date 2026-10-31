@@ -9,7 +9,8 @@ import { getImageCostPreview } from '../lib/images/imageCostPreview';
 import { getOpenAIImageOptions, SUNBURST_MODEL, SUNBURST_QUALITY_OPTIONS, validateOpenAIImageSize } from '../lib/images/openaiImage';
 import { isValidEditRegion, type ImageEditRegion } from '../lib/images/imageEditRegion';
 import { enhancePrompt } from '../services/geminiService';
-import { resolveTextModelPreferences } from '../lib/prompts/textModels';
+import { resolveEnhanceTextOptions } from '../services/enhanceModelService';
+import { EnhanceModelBadge } from './EnhanceModelBadge';
 import { createPromptPreparation } from '../lib/prompts/promptPreparation';
 import type { AIProvider } from '../lib/providers';
 import { getPromptEnhancementTarget, IMAGE_MODEL_OPTIONS, isEnhancedPromptStale, type GeneratedMedia, type GenerationConfig, type ImageModelId, type OpenAIImageOptions, type ReferenceImage, type TextModelId } from '../types';
@@ -166,11 +167,10 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     const controller = new AbortController(); enhancementAbortRef.current = controller;
     const brief = config.originalPrompt ?? prompt;
     try {
-      const preferences = await resolveTextModelPreferences();
       let provider: AIProvider | undefined;
+      // Fork: this Enhance has its own badge choice and pinned route; initialTextModel is ignored (Gallery never receives a value for it) and kept only to avoid upstream merge churn.
       const textOptions = {
-        model: initialTextModel || preferences.model, thinkingLevel: preferences.thinkingLevel,
-        reasoningEffort: preferences.reasoningEffort, signal: controller.signal,
+        ...await resolveEnhanceTextOptions('galleryEditor'), signal: controller.signal,
         onProvider: (value: AIProvider) => { provider = value; },
       };
       const result = await enhancePrompt(brief, config.referenceImages, config, textOptions);
@@ -294,6 +294,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         </div>
         <div className={PROMPT_ACTIONS_CLASS}>
           {enhancement.originalPrompt != null && <button type="button" disabled={busy} onClick={() => { setPrompt(enhancement.originalPrompt!); setEnhancement({}); setError(null); }} className={PROMPT_REVERT_CLASS} aria-label="Revert edit prompt" title="Restore the brief before Enhance"><RotateCcw className="w-4 h-4" /><span>Revert</span></button>}
+          <EnhanceModelBadge slot="galleryEditor" disabled={busy} />
           <button type="button" onClick={() => { setMention(undefined); void handleEnhance(); }} disabled={busy || !prompt.trim() || !canvas || !!referenceError} className={promptEnhanceClass(isEnhancing, false)} aria-label="Enhance edit prompt" title={isEnhancing ? 'Enhancing...' : 'Enhance prompt'}>{isEnhancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}</button>
           <button type="button" onClick={() => void handleGenerate()} disabled={!canGenerate} className={promptGenerateClass(canGenerate)} aria-label="Generate image edit" title={isStale ? 'Enhance again or revert to your original prompt for the selected model.' : imageCostPreview?.description}>
             <div className="relative z-10 flex flex-col items-center gap-0.5 leading-tight">

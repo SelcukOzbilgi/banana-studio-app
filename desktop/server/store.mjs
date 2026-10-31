@@ -1,5 +1,6 @@
 import { modelRoutes } from '../../src/lib/providers.ts';
 import { sanitizeStyleLock } from '../../src/lib/styleLock/styleLock.ts';
+import { isEnhanceModelSlot, isEnhanceTextModel, sanitizeEnhanceTextModels } from '../../src/lib/prompts/enhanceModel.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -125,6 +126,12 @@ export class LocalWorkspace {
       const saved={...(this.setting('folderStyleLocks')||{})};
       if(lock&&(lock.paragraph||lock.never.length))saved[id]={enabled:lock.enabled,paragraph:lock.paragraph,never:lock.never,updatedAt:Date.now()};else delete saved[id];
       this.setting('folderStyleLocks',saved);return saved[id]??null;
+    }
+    // Fork: Enhance text model per place (composer, gallery editor); the WebView storage does not survive a restart.
+    if(name==='get_enhance_text_models')return sanitizeEnhanceTextModels(this.setting('enhanceTextModels'));
+    if(name==='save_enhance_text_model'){
+      if(!isEnhanceModelSlot(args.p_slot)||!isEnhanceTextModel(args.p_model))throw new Error('Unsupported Enhance model choice.');
+      const saved={...sanitizeEnhanceTextModels(this.setting('enhanceTextModels')),[args.p_slot]:args.p_model};this.setting('enhanceTextModels',saved);return saved;
     }
     if(name==='get_gallery_search_people')return this.all('generations').filter(row=>!args.p_after_id||row.id>args.p_after_id).sort((a,b)=>a.id.localeCompare(b.id)).slice(0,args.p_limit||500).map(row=>({id:row.id,people:[...new Set((row.reference_images||[]).map(r=>r.personName).filter(Boolean))]}));
     if(!trusted)throw new Error('This operation belongs to the local worker.');

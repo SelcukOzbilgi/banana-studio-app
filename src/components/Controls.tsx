@@ -26,6 +26,8 @@ import { createPortal } from 'react-dom';
 import { Sparkles, Pencil, X, Wand2, Plus, Minus, Loader2, ImagePlus, ChevronDown, ChevronUp, Check, Ratio, Scan, LayoutTemplate, Save, Trash2, RefreshCw, Eraser, Lightbulb, User, Users, Zap, Image as ImageIcon, Play, FileImage, FolderOpen, GripVertical, Video, Clock, Volume2, Music, Film, DollarSign, SkipForward, Rewind, FastForward, RotateCcw, AlertTriangle, Package, Lock } from 'lucide-react';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, Template, BrainstormCategory, SavedReferenceImage, IMAGE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_ASPECT_RATIO_OPTIONS, VIDEO_QUALITY_OPTIONS, VIDEO_DURATION_OPTIONS, DEFAULT_VIDEO_MODEL, GenerationMode, VideoModelId, VideoOperation, VideoPromptIntent, VideoAspectRatio, VideoQuality, VideoDuration, estimateVideoCost, getVideoPromptIntent, getPromptEnhancementTarget, isEnhancedPromptStale } from '../types';
 import { enhancePrompt, enhanceVideoPrompt } from '../services/geminiService';
+import { EnhanceModelBadge } from './EnhanceModelBadge';
+import { resolveEnhanceTextOptions } from '../services/enhanceModelService';
 import { compressImage, estimateBase64Size, saveReferenceImage, getReferenceGallery, deleteReferenceImage, uploadVideoBlobToPublicUrl } from '../services/storageService';
 import { YouTubeChannelRef } from './YouTubeChannelRef';
 import { resolveTextModelPreferences } from '../lib/prompts/textModels';
@@ -844,7 +846,7 @@ export const Controls: React.FC<ControlsProps> = ({
     setIsEnhancing(true);
     try {
       let textProvider: AIProvider | undefined;
-      const textOptions = { ...await resolveTextModelPreferences(), onStage: setEnhanceStage,
+      const textOptions = { ...await resolveEnhanceTextOptions('composer'), onStage: setEnhanceStage,
         onProvider: (provider: AIProvider) => { textProvider = provider; setEnhanceModelLabel(`${getTextModelLabel(textOptions.model)} · ${PROVIDER_LABELS[provider]}`); } };
       setEnhanceModelLabel(getTextModelLabel(textOptions.model));
       let enhanced: string;
@@ -2920,6 +2922,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     <span>Revert</span>
                   </button>
                 )}
+                <EnhanceModelBadge slot="composer" disabled={isEnhancing} />
                 <button
                     onClick={handleEnhance}
                     disabled={isDraftLoading || isEnhancing || !hasEnhanceInput || hasStaleEnhancedPrompt}
