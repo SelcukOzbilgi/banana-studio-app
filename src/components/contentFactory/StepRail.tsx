@@ -1,0 +1,51 @@
+import React from 'react';
+import { Check } from 'lucide-react';
+import type { FactoryLanguage } from '../../lib/contentFactory/formats';
+import type { FactoryStepId } from '../../lib/contentFactory/project';
+import { stepViews, type StepView } from '../../lib/contentFactory/steps';
+import { t } from '../../lib/contentFactory/i18n';
+
+interface StepRailProps {
+  language: FactoryLanguage;
+  projectStep: FactoryStepId | null;
+  viewing: FactoryStepId;
+  onSelect: (step: FactoryStepId) => void;
+  subtitle?: Partial<Record<FactoryStepId, string>>;
+}
+
+const marker = (step: StepView) => step.progress === 'done'
+  ? <span className="grid h-4 w-4 place-items-center rounded-full bg-emerald-500/15 text-emerald-300"><Check size={10} strokeWidth={3} /></span>
+  : <span key={step.selected ? 'on' : 'off'} className={`grid h-4 w-4 place-items-center rounded-full text-[9px] font-bold ${step.selected ? 'cf-pop bg-violet-600 text-white' : step.progress === 'current' ? 'bg-violet-500/25 text-violet-200' : 'bg-gray-800 text-gray-500'}`}>{step.index + 1}</span>;
+
+/** Fork: the step list. Vertical with the cost summary on wide windows,
+ * a horizontal stepper on narrow ones (10 §6 G12). */
+export function StepRail({ language, projectStep, viewing, onSelect, subtitle = {} }: StepRailProps) {
+  const steps = stepViews(projectStep, viewing);
+  return <>
+    <nav aria-label={t(language, 'step.list')} className="hidden min-h-0 flex-col gap-0.5 md:flex">
+      {steps.map(step => <button key={step.id} type="button" aria-current={step.selected ? 'step' : undefined} onClick={() => onSelect(step.id)}
+        className={`cf-motion-safe grid grid-cols-[18px_1fr] items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 ${step.selected ? 'bg-violet-500/15 text-violet-200' : step.progress === 'done' ? 'text-gray-300 hover:bg-white/[0.04]' : 'text-gray-500 hover:bg-white/[0.04] hover:text-gray-300'}`}>
+        {marker(step)}
+        <span className="min-w-0">
+          <span className="block truncate">{t(language, `step.${step.id}`)}</span>
+          <span className="block truncate text-[9.5px] text-gray-600">{subtitle[step.id] ?? (step.implemented ? (step.progress === 'current' ? t(language, 'step.now') : '') : t(language, 'step.soon'))}</span>
+        </span>
+      </button>)}
+      <div className="my-2 border-t border-white/[0.07]" />
+      <div className="px-2 text-[10px] leading-relaxed text-gray-500">
+        <div className="mb-1 font-semibold uppercase tracking-[0.06em] text-gray-600">{t(language, 'cost.title')}</div>
+        {(['cost.spent', 'cost.approved', 'cost.remaining'] as const).map(key => <div key={key} className="flex justify-between gap-2"><span>{t(language, key)}</span><span className="tabular-nums text-gray-400">$0</span></div>)}
+        <div className="mt-1 text-[9.5px] text-gray-600">{t(language, 'cost.none')}</div>
+      </div>
+    </nav>
+    <nav aria-label={t(language, 'step.list')} className="flex items-center gap-0 overflow-x-auto pb-1 md:hidden">
+      {steps.map((step, index) => <React.Fragment key={step.id}>
+        {index > 0 && <span className={`relative h-0.5 w-3 shrink-0 overflow-hidden rounded ${step.progress !== 'todo' ? 'bg-emerald-300/35' : 'bg-gray-800'}`} />}
+        <button type="button" aria-current={step.selected ? 'step' : undefined} onClick={() => onSelect(step.id)}
+          className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${step.selected ? 'border-violet-400/25 bg-violet-500/15 text-violet-300' : 'border-transparent text-gray-500'}`}>
+          {marker(step)}{t(language, `step.${step.id}`)}
+        </button>
+      </React.Fragment>)}
+    </nav>
+  </>;
+}

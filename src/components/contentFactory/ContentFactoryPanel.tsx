@@ -1,0 +1,207 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, Save, X } from 'lucide-react';
+import './factory.css';
+import {
+  closeContentFactory, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
+} from '../../services/contentFactoryService';
+import { findFormat } from '../../lib/contentFactory/formats';
+import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
+import { previewScenes } from '../../lib/contentFactory/preview';
+import { FACTORY_LANGUAGES, t } from '../../lib/contentFactory/i18n';
+import { FOREIGN_TARGET_SELECTOR, TEXT_TARGET_SELECTOR, factoryKeyAction, type KeyZone } from '../../lib/contentFactory/shortcutScope';
+import { useFactoryDraft } from './useFactoryDraft';
+import { StepRail } from './StepRail';
+import { SetupStep } from './SetupStep';
+import { EmptyStep, EpisodeInspector } from './EpisodeInspector';
+import { PersistentPreview, SceneStrip, usePreviewClock } from './PersistentPreview';
+import { WorksPicker } from './WorksPicker';
+import { Segmented } from './ui';
+
+const BAR_FALLBACK_PX = 53;
+/** Bottom edge of the WorkspaceBar, so the overlay covers the gallery but not the bar (the launcher stays visible). */
+function useBarBottom(): number {
+  const [top, setTop] = useState(BAR_FALLBACK_PX);
+  useLayoutEffect(() => {
+    const bar = document.querySelector('[data-cf-launcher]')?.closest('header');
+    if (!bar) return;
+    const measure = () => setTop(Math.max(0, Math.round(bar.getBoundingClientRect().bottom - (bar.offsetParent?.getBoundingClientRect().top ?? 0))));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    window.addEventListener('resize', measure);
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+  }, []);
+  return top;
+}
+
+const zoneOf = (target: EventTarget | null, panel: HTMLElement | null): KeyZone => {
+  const element = target instanceof Element ? target : null;
+  if (!element || element === document.body || element === document.documentElement) return 'background';
+  if (panel?.contains(element)) return element.closest(TEXT_TARGET_SELECTOR) ? 'panel-text' : 'panel';
+  if (element.closest(FOREIGN_TARGET_SELECTOR)) return 'foreign';
+  // Anything else (the WorkspaceBar, the gallery/composer under the overlay) is contained.
+  return 'background';
+};
+
+/** Fork: the full-area Content Factory overlay (10-ui-tasarim-v2): steps on the
+ * left, the step's screen in the middle, the persistent preview and the
+ * inspector on the right, the scene strip at the bottom. */
+export default function ContentFactoryPanel() {
+  const ui = useFactoryUi();
+  const language = ui.language;
+  const draft = useFactoryDraft();
+  const [viewing, setViewing] = useState<FactoryStepId>('setup');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const topicRef = useRef<HTMLTextAreaElement>(null);
+  const top = useBarBottom();
+
+  const format = findFormat(draft.fields.formatId) ?? null;
+  const scenes = previewScenes(format, draft.fields.durationSec);
+  const clock = usePreviewClock(draft.fields.durationSec);
+
+  const close = useCallback(() => {
+    if (draft.project && draft.dirty) void draft.save();
+    closeContentFactory();
+  }, [draft]);
+  const closeRef = useRef(close); closeRef.current = close;
+  const saveRef = useRef(draft.save); saveRef.current = draft.save;
+
+  // Open the focused project (resume), read settings and the works list once.
+  useEffect(() => {
+    void loadFactorySettings();
+    void refreshFactoryProjects();
+    if (ui.focusProjectId) void draft.open(ui.focusProjectId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Focus moves into the panel and comes back to the launcher on close.
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    (ui.focusProjectId ? panelRef.current : topicRef.current ?? panelRef.current)?.focus({ preventScroll: true });
+    return () => {
+      const launcher = document.querySelector<HTMLElement>('[data-cf-launcher]');
+      (launcher ?? before)?.focus?.({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keys that start on the page background never reach the gallery/composer
+  // listeners (⌘Z there would undo an unseen gallery deletion). Keys inside
+  // the panel are contained by the root onKeyDown below.
+  useEffect(() => {
+    const capture = (event: KeyboardEvent) => {
+      if (zoneOf(event.target, panelRef.current) !== 'background') return;
+      const action = factoryKeyAction(event, 'background');
+      if (action === 'pass') return;
+      event.stopPropagation();
+      if (action === 'close') { event.preventDefault(); closeRef.current(); }
+      if (action === 'save') { event.preventDefault(); void saveRef.current(); }
+    };
+    // Tab into the covered gallery is pulled back into the panel.
+    const focusin = (event: FocusEvent) => {
+      const panel = panelRef.current, target = event.target;
+      if (!panel || !(target instanceof HTMLElement) || panel.contains(target)) return;
+      if (target.closest(FOREIGN_TARGET_SELECTOR) || target.closest('header') || target.closest('[class*="z-[200]"]')) return;
+      const box = target.getBoundingClientRect(), cover = panel.getBoundingClientRect();
+      if (box.bottom > cover.top) panel.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', capture, true);
+    document.addEventListener('focusin', focusin);
+    return () => { window.removeEventListener('keydown', capture, true); document.removeEventListener('focusin', focusin); };
+  }, []);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const zone = zoneOf(event.target, panelRef.current);
+    const action = factoryKeyAction(event, zone);
+    if (action === 'pass') return;
+    // React's root listener sits below document/window: stopping here keeps the
+    // composer's ⌘⇧E/⌘Z and the gallery's ⌘K and arrows from firing underneath.
+    event.stopPropagation();
+    if (action === 'close') { event.preventDefault(); close(); }
+    if (action === 'save') { event.preventDefault(); void draft.save(); }
+  };
+
+  const title = draft.project ? episodeLabel(draft.project) : t(language, 'panel.newEpisode');
+  const latest = !draft.project && !draft.fields.topic && ui.projects?.length ? ui.projects[0] : null;
+  const saveLabel = draft.saveState === 'saving' ? t(language, 'save.saving')
+    : draft.saveState === 'error' ? t(language, 'save.error')
+    : draft.project && !draft.dirty ? t(language, 'save.saved') : t(language, 'save.unsaved');
+
+  return <div ref={panelRef} tabIndex={-1} role="region" aria-label="Content Factory" onKeyDown={onKeyDown}
+    style={{ top }} className="cf-overlay absolute inset-x-0 bottom-0 z-[130] flex flex-col bg-[#0d1117] text-[12px] text-gray-200 outline-none">
+
+    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] px-4 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <button type="button" onClick={close} className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12px] text-gray-400 hover:bg-white/5 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <ArrowLeft size={14} />{t(language, 'panel.back')}
+        </button>
+        <span className="h-4 w-px bg-white/10" aria-hidden="true" />
+        <h2 className="truncate text-[15px] font-bold tracking-tight text-white">{title}</h2>
+        <WorksPicker language={language} projects={ui.projects} currentId={draft.project?.id ?? null} currentSeriesId={draft.project?.seriesId ?? null}
+          onOpen={id => { void draft.open(id); setViewing('setup'); }} onNew={seriesId => { void draft.startNew(seriesId); setViewing('setup'); }} onDelete={draft.remove} />
+      </div>
+      <div className="flex items-center gap-2">
+        <span role="status" aria-live="polite" key={saveLabel} className={`cf-saved flex items-center gap-1 text-[11px] ${draft.saveState === 'error' ? 'text-red-300' : draft.project && !draft.dirty ? 'text-emerald-300' : 'text-gray-500'}`}>
+          {draft.saveState === 'saving' ? <Loader2 size={12} className="cf-spin" /> : draft.project && !draft.dirty && draft.saveState !== 'error' ? <Check size={12} /> : null}{saveLabel}
+        </span>
+        {!draft.project && <button type="button" onClick={() => void draft.save()} title={t(language, 'save.hint')}
+          className="flex items-center gap-1.5 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1.5 text-[11.5px] text-violet-200 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <Save size={13} />{t(language, 'save.action')}<kbd className="font-mono text-[9.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
+        </button>}
+        <button type="button" aria-disabled="true" title={t(language, 'setup.createPlanSoon')} onClick={event => event.preventDefault()}
+          className="flex h-8 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.05] bg-gray-800/80 px-3 text-[11.5px] font-bold text-gray-500">
+          {t(language, 'setup.createPlan')}<ArrowRight size={13} />
+        </button>
+        <Segmented label={t(language, 'panel.language')} size="sm" value={language} onChange={value => void setFactoryLanguage(value)}
+          options={FACTORY_LANGUAGES.map(value => ({ value, label: value.toUpperCase() }))} />
+        <button type="button" onClick={close} aria-label={t(language, 'panel.close')} className="rounded-lg p-1.5 text-gray-400 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50"><X size={16} /></button>
+      </div>
+    </header>
+
+    {draft.error && <div role="alert" className="flex items-center gap-2 border-b border-amber-400/20 bg-amber-500/[0.08] px-4 py-2 text-[11.5px] text-amber-200">
+      <AlertTriangle size={14} className="shrink-0" />{t(language, `error.${draft.error as FactoryErrorCode}` as const)}
+      {draft.error === 'CF_CONFLICT' && <button type="button" onClick={() => void draft.reload()} className="ml-auto rounded-md border border-amber-300/30 px-2 py-0.5 text-[11px] hover:bg-amber-500/10">{t(language, 'error.reload')}</button>}
+    </div>}
+    {latest && <div className="flex items-center gap-3 border-b border-white/[0.07] bg-gradient-to-r from-violet-500/[0.08] to-transparent px-4 py-2 text-[11.5px]">
+      <span className="font-semibold text-violet-200">{t(language, 'panel.resume')}</span>
+      <span className="truncate text-gray-400">{t(language, 'panel.resumeBody', { title: latest.title, step: t(language, `step.${latest.step}` as const) })}</span>
+      <button type="button" onClick={() => void draft.open(latest.id)} className="ml-auto shrink-0 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2.5 py-1 text-[11px] text-violet-200 hover:bg-violet-500/20">{t(language, 'panel.resumeAction')}</button>
+    </div>}
+
+    <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[184px_minmax(0,1fr)]">
+      <div className="cf-scroll hidden min-h-0 overflow-y-auto border-r border-white/[0.07] p-3 md:block">
+        <StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} />
+      </div>
+      <div className="cf-scroll min-h-0 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:overflow-hidden">
+        <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
+          <div className="mb-3 md:hidden"><StepRail language={language} projectStep={draft.project?.step ?? null} viewing={viewing} onSelect={setViewing} /></div>
+          <div key={viewing} className="cf-step-in mx-auto max-w-[760px]">
+            {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
+              : viewing === 'setup'
+                ? <>
+                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} />
+                  <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
+                    <span className="text-[11px] text-gray-500">{t(language, 'setup.footer')}</span>
+                    <div className="flex items-center gap-2">
+                      {!draft.project && <button type="button" onClick={() => void draft.save()} className="flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[12px] text-violet-200 hover:bg-violet-500/20"><Save size={14} />{t(language, 'save.action')}</button>}
+                      <button type="button" aria-disabled="true" title={t(language, 'setup.createPlanSoon')} onClick={event => event.preventDefault()}
+                        className="flex h-9 cursor-not-allowed items-center gap-1.5 rounded-xl border border-white/[0.05] bg-gray-800/80 px-3.5 text-[12px] font-bold text-gray-500">{t(language, 'setup.createPlan')}<ArrowRight size={14} /></button>
+                    </div>
+                  </div>
+                </>
+                : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+          </div>
+        </main>
+        <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
+          <PersistentPreview language={language} scenes={scenes} durationSec={draft.fields.durationSec} clock={clock} cover={format?.cover} />
+          <EpisodeInspector language={language} fields={draft.fields} project={draft.project} />
+        </aside>
+      </div>
+    </div>
+
+    <footer className="flex h-[58px] shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 py-2">
+      <span className="hidden w-[152px] shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
+      <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={draft.fields.durationSec} clock={clock} /></div>
+    </footer>
+  </div>;
+}

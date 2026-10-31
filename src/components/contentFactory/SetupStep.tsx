@@ -1,0 +1,179 @@
+import React, { useId } from 'react';
+import { ArrowRight, Lock, Sparkles, Unlock, Wand2 } from 'lucide-react';
+import { EnhanceModelBadge } from '../EnhanceModelBadge';
+import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
+import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type StyleMode } from '../../lib/contentFactory/project';
+import { formatSeconds, t } from '../../lib/contentFactory/i18n';
+import { Badge, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
+
+interface SetupStepProps {
+  language: FactoryLanguage;
+  fields: DraftFields;
+  onChange: (patch: DraftPatch) => void;
+  showIssues: boolean;
+  topicRef?: React.Ref<HTMLTextAreaElement>;
+}
+
+/** Fork: step 1 of Content Factory (10 §2.2): the style explains itself, then
+ * topic, length, budget, who writes the plan, critic and payment mode. */
+export function SetupStep({ language, fields, onChange, showIssues, topicRef }: SetupStepProps) {
+  const id = useId();
+  const format = findFormat(fields.formatId) ?? null;
+  const shownFormat = format ?? BOGAZ_DUELLOSU;
+  const scenes = estimateSceneCount(fields.durationSec, format);
+  const topicMissing = showIssues && !fields.topic.trim();
+  const setMode = (styleMode: StyleMode) => onChange(styleMode === 'free' ? { styleMode, formatId: null } : { styleMode, formatId: fields.formatId ?? shownFormat.id });
+
+  return <div className="flex flex-col gap-5">
+    {/* What a style is, in one line and one equation. */}
+    <section className="flex items-start gap-2.5 rounded-xl border border-violet-400/20 bg-gradient-to-r from-violet-500/10 to-violet-500/[0.02] px-3 py-2.5">
+      <span aria-hidden="true" className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full bg-violet-500/15 text-[12px] font-extrabold text-violet-300">?</span>
+      <div className="text-[12px] leading-relaxed">
+        <span className="font-semibold text-white">{t(language, 'setup.whatTitle')}</span>{' '}
+        <span className="text-gray-400">{t(language, 'setup.whatBody')}</span>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400">
+          <span className="rounded-lg border border-violet-400/35 bg-black/20 px-2 py-0.5 text-violet-300">{t(language, 'setup.eqStyle')}</span>+
+          <span className="rounded-lg border border-white/10 bg-black/20 px-2 py-0.5">{t(language, 'setup.eqTopic')}</span>=
+          <span className="rounded-lg border border-white/10 bg-black/20 px-2 py-0.5">{t(language, 'setup.eqPlan')}</span>
+          <span className="text-gray-500">· {t(language, 'setup.eqNote')}</span>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby={`${id}-style`}>
+      <h3 id={`${id}-style`} className="sr-only">{t(language, 'setup.eqStyle')}</h3>
+      <Segmented label={t(language, 'setup.eqStyle')} value={fields.styleMode} onChange={setMode}
+        options={STYLE_MODES.map(mode => ({ value: mode, label: t(language, `setup.mode.${mode}` as const), badge: mode === 'custom' || mode === 'suggest' || mode === 'reel' ? t(language, 'setup.soonBadge') : undefined }))} />
+      <div key={fields.styleMode} className="cf-step-in mt-2.5">
+        {fields.styleMode === 'preset' && <StyleCard language={language} format={shownFormat} onTopic={topic => onChange({ topic })} />}
+        {(fields.styleMode === 'custom' || fields.styleMode === 'suggest' || fields.styleMode === 'reel') && <div className={`${CARD_CLASS} flex items-start gap-2 p-3 text-[11.5px] leading-relaxed text-gray-400`}>
+          <Badge tone="soon">{t(language, 'setup.soonBadge')}</Badge>
+          <span>{t(language, `setup.modeSoon.${fields.styleMode}` as const)}</span>
+        </div>}
+        {fields.styleMode === 'free' && <div className={`${CARD_CLASS} p-3 text-[11.5px] leading-relaxed text-gray-400`}>{t(language, 'setup.modeFree')}</div>}
+      </div>
+    </section>
+
+    <section className="grid gap-3 sm:grid-cols-2">
+      <label className="block">
+        <span className={`${LABEL_CLASS} block`}>{t(language, 'setup.series')}</span>
+        <input className={FIELD_CLASS} value={fields.seriesTitle} maxLength={LIMITS.title} onChange={event => onChange({ seriesTitle: event.target.value })}
+          placeholder={t(language, 'setup.seriesPlaceholder', { format: format?.title ?? 'Content Factory' })} />
+      </label>
+      <label className="block">
+        <span className={`${LABEL_CLASS} block`}>{t(language, 'setup.episodeTitle')}</span>
+        <input className={FIELD_CLASS} value={fields.title} maxLength={LIMITS.title} onChange={event => onChange({ title: event.target.value })} placeholder={t(language, 'setup.episodePlaceholder')} />
+      </label>
+    </section>
+
+    <section>
+      <label htmlFor={`${id}-topic`} className={`${LABEL_CLASS} block`}>{t(language, 'setup.topic')}</label>
+      <div className={`rounded-2xl border bg-black/20 px-3 pb-2 pt-2.5 transition-colors focus-within:bg-black/30 ${topicMissing ? 'border-amber-400/40' : 'border-violet-400/25 focus-within:border-violet-400/45'}`}>
+        <textarea id={`${id}-topic`} ref={topicRef} value={fields.topic} rows={3} maxLength={LIMITS.topic}
+          aria-invalid={topicMissing || undefined} aria-describedby={topicMissing ? `${id}-topic-error` : undefined}
+          onChange={event => onChange({ topic: event.target.value })}
+          placeholder={t(language, 'setup.topicPlaceholder', { example: shownFormat.exampleTopic[language] })}
+          className="cf-scroll w-full resize-y border-none bg-transparent text-[14px] leading-relaxed text-white outline-none placeholder:text-gray-600" />
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <button type="button" aria-disabled="true" title={t(language, 'setup.enhanceSoon')} onClick={event => event.preventDefault()}
+            className="cf-shimmer flex cursor-not-allowed items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300/80">
+            <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[9.5px] text-gray-400">⌘⇧E</kbd>
+          </button>
+          <EnhanceModelBadge slot="contentFactory" />
+          <span className="text-[10.5px] text-gray-600">{t(language, 'setup.enhanceSoon')}</span>
+          <span className="ml-auto text-[10px] tabular-nums text-gray-600">{t(language, 'setup.chars', { count: fields.topic.length, max: LIMITS.topic })}</span>
+        </div>
+      </div>
+      {topicMissing && <p id={`${id}-topic-error`} role="alert" className="mt-1.5 text-[11px] text-amber-300">{t(language, 'setup.topicEmpty')}</p>}
+    </section>
+
+    <section className="grid gap-4 sm:grid-cols-2">
+      <div>
+        <div className={LABEL_CLASS}>{t(language, 'setup.duration')}</div>
+        <Segmented label={t(language, 'setup.duration')} value={fields.durationSec} onChange={durationSec => onChange({ durationSec })}
+          options={DURATIONS.map(value => ({ value, label: formatSeconds(language, value) }))} />
+        <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.durationHint', { count: scenes })}</p>
+      </div>
+      <div>
+        <div className={LABEL_CLASS}>{t(language, 'setup.budget')}</div>
+        <Segmented label={t(language, 'setup.budget')} value={fields.budgetCapUsd} onChange={budgetCapUsd => onChange({ budgetCapUsd })}
+          options={BUDGET_CAPS.map(value => ({ value, label: value === null ? t(language, 'setup.budgetNone') : `$${value}` }))} />
+        <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.budgetHint')}</p>
+      </div>
+    </section>
+
+    <section className={`${CARD_CLASS} p-3`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white"><Wand2 size={14} className="text-violet-300" />{t(language, 'setup.planner')}<Badge tone="free">Claude · Gemini</Badge></div>
+          <p className="mt-1 max-w-[52ch] text-[11px] leading-snug text-gray-500">{t(language, 'setup.plannerHint')}</p>
+        </div>
+        <EnhanceModelBadge slot="contentFactory" />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
+        <Segmented label={t(language, 'setup.planner')} value={fields.planner.strategy} size="sm" onChange={strategy => onChange({ planner: { ...fields.planner, strategy } })}
+          options={PLAN_STRATEGIES.map(value => ({ value, label: t(language, `setup.strategy.${value}` as const) }))} />
+        <Switch checked={fields.planner.critic} onChange={critic => onChange({ planner: { ...fields.planner, critic } })} label={t(language, 'setup.critic')} description={t(language, 'setup.criticHint')} />
+      </div>
+      <ol className="mt-3 flex flex-wrap items-center gap-1.5 text-[10.5px] text-gray-400" aria-label={t(language, 'setup.planner')}>
+        {(['setup.flow.draft', 'setup.flow.check', ...(fields.planner.critic ? ['setup.flow.critic', 'setup.flow.fix'] as const : []), 'setup.flow.review'] as const).map((key, index) => <li key={key} className="flex items-center gap-1.5">
+          {index > 0 && <ArrowRight size={10} className="text-gray-600" aria-hidden="true" />}
+          <span className={`rounded-lg border bg-black/20 px-2 py-0.5 ${key === 'setup.flow.critic' || key === 'setup.flow.fix' ? 'border-violet-400/25 text-violet-300' : 'border-white/10'}`}>{key === 'setup.flow.draft' && fields.planner.strategy !== 'single' ? `${t(language, key)} ×2` : t(language, key)}</span>
+        </li>)}
+      </ol>
+    </section>
+
+    <section>
+      <div className={LABEL_CLASS}>{t(language, 'setup.payment')}</div>
+      <Segmented label={t(language, 'setup.payment')} value={fields.paymentMode} onChange={paymentMode => onChange({ paymentMode })}
+        options={PAYMENT_MODES.map(value => ({ value, label: t(language, `setup.payment.${value}` as const) }))} />
+      <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, `setup.paymentHint.${fields.paymentMode}` as const)}</p>
+    </section>
+  </div>;
+}
+
+const RECIPE_KEYS = { tempo: 'setup.recipe.tempo', hook: 'setup.recipe.hook', camera: 'setup.recipe.camera', captions: 'setup.recipe.captions', audio: 'setup.recipe.audio', look: 'setup.recipe.look' } as const;
+
+/** The preset card: cover, tempo strip with a playhead, the recipe with locks, and topic chips. */
+function StyleCard({ language, format, onTopic }: { language: FactoryLanguage; format: FormatCard; onTopic: (topic: string) => void }) {
+  return <div className="flex flex-col gap-2.5">
+    <div className={`${CARD_CLASS} p-3`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="h-10 w-10 shrink-0 rounded-lg" style={{ background: format.cover }} />
+          <div>
+            <div className="flex items-center gap-2"><span className="text-[13px] font-semibold text-white">{format.title}</span><Badge tone="ok">{t(language, 'setup.selected')}</Badge></div>
+            <div className="text-[10.5px] text-gray-500">{format.subtitle[language]}</div>
+          </div>
+        </div>
+        <span className={`${CHIP_CLASS} cursor-not-allowed border-white/10 bg-white/[0.03] text-gray-500`} title={t(language, 'setup.soonBadge')}>{t(language, 'setup.myStyles')} (0) ▾</span>
+      </div>
+      <div className="cf-beat mt-3 flex h-[22px] gap-0.5 overflow-hidden rounded-md" style={{ '--cf-beat-duration': `${format.totalSeconds / 5}s` } as React.CSSProperties}
+        role="img" aria-label={format.beats.map(beat => `${formatSeconds(language, beat.end - beat.start)}${beat.video ? ` ${t(language, 'preview.video')}` : ''}`).join(', ')}>
+        {format.beats.map((beat, index) => <span key={index} title={beat.label[language]} style={{ flexGrow: beat.end - beat.start, flexBasis: 0 }} className={beat.video ? 'bg-cyan-500/25' : 'bg-[#1a2230]'} />)}
+      </div>
+      <div className="mt-0.5 flex justify-between text-[10px] text-gray-500">
+        <span>{t(language, 'setup.beatStart')}</span>
+        {format.drops.map(drop => <span key={drop}>{t(language, 'setup.beatDrop', { t: new Intl.NumberFormat(language === 'tr' ? 'tr-TR' : 'en-US', { minimumFractionDigits: 1 }).format(drop) })}</span>)}
+        <span>{t(language, 'setup.beatEnd', { t: format.totalSeconds })}</span>
+      </div>
+      <div className="my-2.5 border-t border-white/[0.07]" />
+      <dl className="grid grid-cols-[96px_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1.5 text-[11px]" title={t(language, 'setup.lockHint')}>
+        {format.recipe.map(row => <React.Fragment key={row.field}>
+          <dt className="font-semibold text-gray-500">{t(language, RECIPE_KEYS[row.field])}</dt>
+          <dd className="text-gray-300">{row.text[language]}</dd>
+          <dd className={`flex items-center gap-1 rounded-md border px-1.5 text-[10px] ${row.locked ? 'border-violet-400/25 text-violet-300' : 'border-white/10 text-gray-500'}`}>
+            {row.locked ? <Lock size={9} aria-hidden="true" /> : <Unlock size={9} aria-hidden="true" />}{t(language, row.locked ? 'setup.locked' : 'setup.open')}
+          </dd>
+        </React.Fragment>)}
+      </dl>
+    </div>
+    <div>
+      <div className={LABEL_CLASS}>{t(language, 'setup.otherTopics')}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {format.otherTopics.map(topic => <button key={topic.tr} type="button" onClick={() => onTopic(topic[language])}
+          className={`${CHIP_CLASS} border-dashed border-violet-400/35 text-violet-300 hover:bg-violet-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50`}>{topic[language]}</button>)}
+      </div>
+    </div>
+  </div>;
+}

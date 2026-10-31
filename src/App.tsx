@@ -1,5 +1,6 @@
 import { isLocalWorkspace } from './lib/config/runtimeConfig';
 import { WorkspaceBar } from './components/WorkspaceBar';
+import { ContentFactoryHost } from './components/contentFactory/ContentFactoryHost';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Controls } from './components/Controls';
 import { Gallery } from './components/Gallery';
@@ -1721,6 +1722,7 @@ const AuthorizedWorkspace: React.FC<{
     <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
 
       <WorkspaceBar profile={userProfile} onOpenAdmin={() => setIsAdminPanelOpen(true)} onSignOut={handleSignOut} />
+      {isLocalWorkspace() && <ContentFactoryHost />}
       {/* Admin Panel */}
       {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
         isOpen={isAdminPanelOpen}

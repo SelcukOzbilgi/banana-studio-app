@@ -1,0 +1,66 @@
+/* Fork: Content Factory motion (10-ui-tasarim-v2 §5). Kept here instead of
+   tailwind.config.js so upstream files stay untouched. Only transform and
+   opacity animate; prefers-reduced-motion turns every animation off. */
+
+@keyframes cf-pop { 0% { transform: scale(.4); } 100% { transform: scale(1); } }
+@keyframes cf-step-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@keyframes cf-overlay-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes cf-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes cf-sweep { from { transform: translateX(0); } to { transform: translateX(var(--cf-sweep-to, 100%)); } }
+@keyframes cf-shine { 0%, 55% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+@keyframes cf-spin { to { transform: rotate(360deg); } }
+@keyframes cf-pulse { 0% { box-shadow: 0 0 0 0 rgba(252, 211, 77, .55); } 100% { box-shadow: 0 0 0 8px rgba(252, 211, 77, 0); } }
+@keyframes cf-kenburns { from { transform: scale(1); } to { transform: scale(1.1) translateY(-3%); } }
+@keyframes cf-flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes cf-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes cf-saved { 0% { opacity: 0; transform: translateY(2px); } 100% { opacity: 1; transform: none; } }
+
+.cf-overlay { animation: cf-overlay-in .28s ease-out both; }
+.cf-step-in { animation: cf-step-in .45s ease-out both; }
+.cf-drop { animation: cf-drop .2s ease-out both; }
+.cf-pop { animation: cf-pop .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+.cf-saved { animation: cf-saved .3s ease-out both; }
+.cf-spin { animation: cf-spin .9s linear infinite; }
+.cf-pulse { animation: cf-pulse 1.6s ease-out infinite; }
+.cf-link-fill { transform-origin: left; animation: cf-fill 1.2s ease-out both; }
+
+/* Launcher: soft lime frame that brightens on hover; a light sweep on focus. */
+.cf-launcher { position: relative; overflow: hidden; isolation: isolate; }
+.cf-launcher::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .18) 50%, transparent 70%);
+  transform: translateX(-100%);
+}
+.cf-launcher:hover::after, .cf-launcher:focus-visible::after { animation: cf-shine 1.4s ease-in-out 1; }
+
+/* Enhance button shimmer (idle hint that it is an AI action). */
+.cf-shimmer { position: relative; overflow: hidden; }
+.cf-shimmer::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, .16) 50%, transparent 65%);
+  transform: translateX(-100%); animation: cf-shine 3.2s ease-in-out infinite;
+}
+
+/* Tempo strip playhead. */
+.cf-beat { position: relative; overflow: hidden; }
+.cf-beat::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px;
+  background: #bef264; box-shadow: 0 0 8px #bef264;
+  animation: cf-sweep var(--cf-beat-duration, 6s) linear infinite;
+}
+.cf-beat { container-type: inline-size; }
+.cf-beat::after { --cf-sweep-to: calc(100cqw - 2px); }
+
+/* Preview placeholder: striped card with a slow ken-burns on stills. */
+.cf-placeholder { background: repeating-linear-gradient(45deg, #121923 0 6px, #0f151e 6px 12px); }
+.cf-kenburns { animation: cf-kenburns var(--cf-scene-duration, 2.5s) ease-in-out both; }
+.cf-flash { animation: cf-flash .35s ease-out both; }
+
+.cf-scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .12) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-overlay, .cf-step-in, .cf-drop, .cf-pop, .cf-saved, .cf-spin, .cf-pulse, .cf-link-fill,
+  .cf-kenburns, .cf-flash, .cf-shimmer::after, .cf-beat::after, .cf-launcher::after { animation: none !important; }
+  .cf-flash { opacity: 0; }
+  .cf-motion-safe { transition: none !important; }
+}
