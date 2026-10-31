@@ -323,6 +323,11 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
           Object.assign(attempt, { status: STATUS.CANCELLED, charged: false, finishedAt: now, error: errorOf('not_in_plan', 'This item is no longer in the plan; nothing was sent.') });
           return {};
         }
+        // Approved against an older plan (the plan was rewritten since): its scene ids may now mean other scenes. Never sent.
+        if (attempt.planGeneration != null && ctx.planGeneration != null && attempt.planGeneration !== ctx.planGeneration) {
+          Object.assign(attempt, { status: STATUS.CANCELLED, charged: false, finishedAt: now, waitReason: null, error: errorOf('plan_changed', 'The plan was rewritten after this was approved; nothing was sent.') });
+          return {};
+        }
         const reason = waitReason(production, planItem);
         if (reason) { if (attempt.waitReason === reason) return { unchanged: true }; attempt.waitReason = reason; return {}; }
         const approval = production.approvals.find(entry => entry.id === attempt.approvalId);
@@ -394,7 +399,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
         } else if (state.status === 'missing') {
           Object.assign(current, { status: STATUS.FAILED, charged: false, finishedAt: at, error: errorOf('not_sent', 'The provider request was never created; nothing was charged.') });
         } else {
-          Object.assign(current, { status: STATUS.FAILED, charged: state.charged ?? null, finishedAt: at, error: errorOf('failed', state.error) });
+          Object.assign(current, { status: STATUS.FAILED, charged: state.charged ?? null, finishedAt: at, error: errorOf(state.code === 'unconfirmed_timeout' ? state.code : 'failed', state.error) });
         }
         return {};
       });
@@ -412,6 +417,18 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       const polls = [], queued = [];
       for (const project of projects) {
         const order = new Map(planItems(project.planState?.plan).map((item, index) => [item.id, index]));
+        const staleFor = generation => attempt => attempt.planGeneration != null && generation != null && attempt.planGeneration !== generation;
+        const stale = staleFor(project.planState?.generation ?? null);
+        // Paused at the cap but approved against an older plan: cancelled (queued ones are cancelled inside send).
+        if (Object.values(project.production.items ?? {}).some(item => (item.attempts ?? []).some(a => a.status === STATUS.PAUSED && stale(a)))) {
+          mutateProduction(workspace, project.id, (production, current) => {
+            const old = staleFor(current.planState?.generation ?? null);
+            for (const item of Object.values(production.items)) for (const a of item.attempts ?? []) {
+              if (a.status === STATUS.PAUSED && old(a)) Object.assign(a, { status: STATUS.CANCELLED, charged: false, finishedAt: now, waitReason: null, error: errorOf('plan_changed', 'The plan was rewritten after this was approved; nothing was sent.') });
+            }
+            return {};
+          });
+        }
         for (const item of Object.values(project.production.items ?? {})) {
           for (const attempt of item.attempts ?? []) {
             if (IN_FLIGHT.has(attempt.status)) {

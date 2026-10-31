@@ -291,8 +291,9 @@ const AuthorizedWorkspace: React.FC<{
         // Resume pending/processing videos and recover rows that were marked
         // failed only because the provider status endpoint returned a transient
         // balance/transport error after already accepting the task.
+        // Fork: Content Factory clips (ids cf_<40 hex>) are observed by its production core, which logs their usage.
         const resumableVideos = migratedHistory.filter(
-          m => m.mediaType === 'video' && (
+          m => m.mediaType === 'video' && !/^cf_[0-9a-f]{40}$/.test(m.id) && (
             m.status === 'pending'
             || m.status === 'processing'
             || (

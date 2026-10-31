@@ -22,6 +22,8 @@ const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 export const FACTORY_VIDEO_MODEL = 'seedance-2.5';
 export const FACTORY_VIDEO_QUALITY = '720p';
 const CLIP_ASPECTS = new Set(VIDEO_MODEL_LIMITS[FACTORY_VIDEO_MODEL].aspects);
+/** A sent Run whose task id never reached the row is given up on (unknown charge) after this long; a Run answers within ~2 minutes. */
+export const UNCONFIRMED_GIVE_UP_MS = 30 * 60_000;
 
 /** Calls an existing route handler in-process as the signed-in local user. */
 export async function invokeRoute(route, { method, body, query = {} }) {
@@ -107,6 +109,14 @@ export function createImageAdapter({ workspace, enqueue, wake = () => {} }) {
  * @param {{ workspace: any, seedance: (req: any, res: any) => Promise<unknown>, now?: () => number }} options
  */
 export function createVideoAdapter({ workspace, seedance, now = () => Date.now() }) {
+  /** Same usage row the app's video flow writes (action video_generate), once per clip; missing cost stays NULL. */
+  const logClipUsage = async (row, usd) => {
+    try {
+      await workspace.client(true).from('usage_logs').insert({ user_id: workspace.user.id, action: 'video_generate', model: FACTORY_VIDEO_MODEL, prompt: String(row.prompt ?? '').slice(0, 500), image_count: 0, estimated_cost: usd });
+      const current = workspace.get('generations', row.id);
+      if (current) workspace.put('generations', row.id, { ...current, metadata: { ...current.metadata, cfUsageLogged: true } });
+    } catch { /* usage logging never fails a finished clip */ }
+  };
   return {
     async submit(job) {
       if (!ID.test(job.generationId)) return { status: 'rejected', error: 'Invalid generation id.' };
@@ -125,7 +135,15 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
         generateAudio: false, imageUrls: [workspace.mediaUrl(job.firstFrame.storagePath)],
       };
       const answer = await invokeRoute(seedance, { method: 'POST', body });
-      if (answer.status === 200 && answer.body?.taskId) return { status: 'accepted' };
+      if (answer.status === 200 && answer.body?.taskId) {
+        // The route could not save the task on the row (taskSaved false): save it here, or the paid clip is never fetched.
+        const row = workspace.get('generations', job.generationId);
+        if (row && !row.task_id && typeof answer.body.taskId === 'string') {
+          workspace.put('generations', row.id, { ...row, task_id: answer.body.taskId, status: 'processing',
+            metadata: { ...row.metadata, generationProvider: 'wiro', ...(answer.body.endpoint ? { providerModel: answer.body.endpoint } : {}), ...(answer.body.wiroTaskId ? { providerTaskId: String(answer.body.wiroTaskId) } : {}) } });
+        }
+        return { status: 'accepted' };
+      }
       // The route refuses a row that already has a task: it was sent before; observe it.
       if (answer.status === 409 && workspace.get('generations', job.generationId)?.task_id) return { status: 'accepted' };
       if (answer.status === 429) return { status: 'deferred', retryAfterMs: 60_000, error: answer.body?.error };
@@ -136,8 +154,21 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
     async poll(job) {
       const row = workspace.get('generations', job.generationId);
       if (!row) return { status: 'missing' };
-      if (row.status === 'completed' && row.storage_path) return { status: 'done', asset: { generationId: row.id, storagePath: row.storage_path, mediaType: 'video' }, actualUsd: row.metadata?.generationCost?.usd ?? null };
-      if (typeof row.task_id !== 'string' || !row.task_id) return { status: 'unknown' };
+      if (row.status === 'completed' && row.storage_path) {
+        // Finished by another path (the gallery's resume): the paid clip still gets its one usage row.
+        const usd = Number.isFinite(row.metadata?.generationCost?.usd) ? row.metadata.generationCost.usd : null;
+        if (!row.metadata?.cfUsageLogged) await logClipUsage(row, usd);
+        return { status: 'done', asset: { generationId: row.id, storagePath: row.storage_path, mediaType: 'video' }, actualUsd: usd };
+      }
+      if (typeof row.task_id !== 'string' || !row.task_id) {
+        // The Run was sent but its task id was never saved (the route failed after the paid Run): after a long wait
+        // the attempt ends as failed with an unknown charge, so it frees its lane and can be retried after a check.
+        if (Number.isFinite(job.submittedAt) && now() - job.submittedAt > UNCONFIRMED_GIVE_UP_MS) {
+          workspace.put('generations', row.id, { ...row, status: 'failed', metadata: { ...row.metadata, error: 'Wiro never confirmed this video and no task id was saved. Check Wiro usage before trying again.' } });
+          return { status: 'failed', charged: null, code: 'unconfirmed_timeout', error: 'Wiro never confirmed this request and no task id was saved. It may have been charged; check Wiro usage before trying again.' };
+        }
+        return { status: 'unknown' };
+      }
       const answer = await invokeRoute(seedance, { method: 'GET', query: { taskId: row.task_id } });
       const state = answer.body;
       if (answer.status !== 200 || !state) return { status: 'running' };
@@ -149,12 +180,10 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
       const raw = row.metadata?.providerTaskId ?? row.task_id.split('_').at(-1);
       const storagePath = `${workspace.user.id}/wiro-video/${raw}.mp4`;
       const usd = Number.isFinite(state.actualCostUsd) && state.actualCostUsd >= 0 ? state.actualCostUsd : null;
-      workspace.put('generations', row.id, { ...row, status: 'completed', storage_path: storagePath, url: workspace.mediaUrl(storagePath),
-        metadata: { ...row.metadata, generationCost: usd == null ? null : { usd, source: 'provider_actual' } } });
-      // Same usage row the app's video flow writes (action video_generate); missing cost stays NULL.
-      try {
-        await workspace.client(true).from('usage_logs').insert({ user_id: workspace.user.id, action: 'video_generate', model: FACTORY_VIDEO_MODEL, prompt: String(row.prompt ?? '').slice(0, 500), image_count: 0, estimated_cost: usd });
-      } catch { /* usage logging never fails a finished clip */ }
+      const finished = { ...row, status: 'completed', storage_path: storagePath, url: workspace.mediaUrl(storagePath),
+        metadata: { ...row.metadata, generationCost: usd == null ? null : { usd, source: 'provider_actual' } } };
+      workspace.put('generations', row.id, finished);
+      await logClipUsage(finished, usd);
       return { status: 'done', asset: { generationId: row.id, storagePath, mediaType: 'video' }, actualUsd: usd };
     },
     async cancel() { return { cancelled: false }; },

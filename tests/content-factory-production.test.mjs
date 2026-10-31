@@ -118,6 +118,37 @@ test('approval enforcement: no recorded approval, a wrong total or a stale line 
   assert.equal(read(id2).step, 'frames');
 });
 
+test('a rewritten plan cancels approved jobs not sent yet (queued or paused), never sends them against the new plan', async () => {
+  const id = newProject();
+  const image = fakeAdapter();
+  const c = core({ image: image.adapter }, { limits: { image: 1 } });
+  const quote = c.quote(id, { items: ['char:char_poyraz', 'char:char_lodos'] });
+  c.approve(id, { lines: quoteLines(quote), totalUsd: quote.totalUsd });
+  // Lodos is paused at the cap, then the plan is rewritten (generation 2) before anything is sent.
+  const production = read(id).production;
+  production.items['char:char_lodos'].attempts[0].status = STATUS.PAUSED;
+  store.put(PROJECTS, id, { ...read(id), production, planState: { ...read(id).planState, generation: 2, planRevision: 2 } });
+  await c.tick(); // finishes the pass approve() started
+  await c.tick();
+  assert.equal(image.calls.submit.length, 0, 'nothing sent');
+  for (const itemId of ['char:char_poyraz', 'char:char_lodos']) {
+    const [attempt] = attempts(id, itemId);
+    assert.deepEqual([attempt.status, attempt.charged, attempt.error?.code], [STATUS.CANCELLED, false, 'plan_changed'], itemId);
+  }
+  assert.equal(c.view(id).budget.pendingUsd, 0);
+});
+
+test('budget: a failure with an unknown charge counts as spent at its estimate', () => {
+  const production = { ...emptyProduction(), items: { 'still:s01': { id: 'still:s01', kind: 'still', ref: 's01', locked: false, selected: null, attempts: [
+    { n: 1, status: STATUS.FAILED, charged: null, estimateUsd: 0.1, submittedAt: 5 },
+    { n: 2, status: STATUS.FAILED, charged: false, estimateUsd: 0.1, submittedAt: 6 },
+    { n: 3, status: STATUS.FAILED, charged: null, estimateUsd: 0.1, submittedAt: null },
+  ] } } };
+  const money = budgetView(production, 1);
+  assert.equal(money.spentUsd, 0.1);
+  assert.equal(money.spentApprox, true);
+});
+
 test('stepwise mode refuses an approval that spans two steps', () => {
   const id = newProject({ payment: 'stepwise' });
   const c = core({ image: fakeAdapter().adapter, video: fakeAdapter().adapter });

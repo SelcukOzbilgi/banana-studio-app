@@ -124,14 +124,16 @@ export function itemNeed(item, planGeneration) {
 
 /**
  * Money on this project. spent = finished and charged; inFlight = sent, not finished;
- * pending = approved, not sent. Unknown actual costs count at their estimate.
+ * pending = approved, not sent. Unknown actual costs (and failures with an unknown charge) count at their estimate.
  */
 export function budgetView(production, capUsd) {
   let spent = 0, inFlight = 0, pending = 0, spentApprox = false;
   for (const item of Object.values(production.items)) {
     for (const attempt of item.attempts ?? []) {
       const estimate = Number.isFinite(attempt.estimateUsd) ? attempt.estimateUsd : 0;
-      if (attempt.status === STATUS.DONE || (TERMINAL.has(attempt.status) && attempt.charged === true)) {
+      // A failure whose charge is unknown (it was sent and may have been billed) counts as spent at its estimate.
+      const maybeCharged = attempt.status === STATUS.FAILED && attempt.charged == null && attempt.submittedAt != null;
+      if (attempt.status === STATUS.DONE || (TERMINAL.has(attempt.status) && attempt.charged === true) || maybeCharged) {
         if (Number.isFinite(attempt.actualUsd)) spent += attempt.actualUsd; else { spent += estimate; spentApprox = true; }
       } else if (IN_FLIGHT.has(attempt.status)) inFlight += estimate;
       else if (PENDING.has(attempt.status)) pending += estimate;

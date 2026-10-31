@@ -8,7 +8,7 @@ import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { createGenerationCore } from '../desktop/server/contentFactory/generate/core.mjs';
 import { DESIGN_PRICES, STATUS, buildQuote, emptyProduction, planItems } from '../desktop/server/contentFactory/generate/model.mjs';
 import { PROJECTS } from '../desktop/server/contentFactory/generate/store.mjs';
-import { createVideoAdapter } from '../desktop/server/contentFactory/generate/adapters.mjs';
+import { createVideoAdapter, UNCONFIRMED_GIVE_UP_MS } from '../desktop/server/contentFactory/generate/adapters.mjs';
 import { clipAspect, clipRequest, clipSeconds, composeClipPrompt } from '../desktop/server/contentFactory/av/clips.mjs';
 import { MixError, applyMixChange, audioTracks, clipTiming, emptyMix, mixSlots, trackSettings } from '../desktop/server/contentFactory/av/mix.mjs';
 import { libraryPrefix, selectedClipFiles } from '../desktop/server/contentFactory/av/store.mjs';
@@ -163,6 +163,41 @@ test('video adapter: the Seedance request keeps the clip limits and is sent once
   assert.equal((await adapter.submit({ ...job, generationId: 'cf_clip_2', aspectRatio: '7:3', durationSec: 99 })).status, 'accepted');
   assert.equal(bodies[2].aspectRatio, '9:16');
   assert.equal(bodies[2].duration, 30);
+});
+
+test('video adapter: a task the route could not save is saved here; a clip finished elsewhere is still logged once; an unconfirmed Run gives up', async () => {
+  const usage = () => store.execute({ table: 'usage_logs', op: 'select', columns: '*' }, true).data ?? [];
+  let clock = 1_000;
+  // 200 with taskSaved:false: the row has no task id after the paid Run.
+  const seedance = async (req, res) => {
+    if (req.method === 'GET') return res.status(200).json({ status: 'RUNNING' });
+    return res.status(200).json({ taskId: 'bs_wiro_seedance-2.5_t9', wiroTaskId: 't9', endpoint: 'bytedance/seedance', taskSaved: false });
+  };
+  const key = media('cf-test/frame2.png', PNG);
+  const adapter = createVideoAdapter({ workspace: store, seedance, now: () => clock });
+  const job = { generationId: 'cf_clip_9', prompt: 'p', aspectRatio: '9:16', durationSec: 5, firstFrame: { storagePath: key }, folderId: null, label: 'x' };
+  assert.deepEqual(await adapter.submit(job), { status: 'accepted' });
+  const row = store.get('generations', 'cf_clip_9');
+  assert.equal(row.task_id, 'bs_wiro_seedance-2.5_t9');
+  assert.equal(row.metadata.providerTaskId, 't9');
+  assert.equal((await adapter.poll({ generationId: 'cf_clip_9', submittedAt: 0 })).status, 'running', 'polled through its saved task');
+
+  // Completed by the gallery's own resume (no usage row there): the adapter writes the one usage row.
+  store.put('generations', 'cf_clip_9', { ...store.get('generations', 'cf_clip_9'), status: 'completed', storage_path: 'u/wiro-video/t9.mp4', metadata: { ...row.metadata, generationCost: { usd: 1.25 } } });
+  const done = await adapter.poll({ generationId: 'cf_clip_9', submittedAt: 0 });
+  assert.equal(done.status, 'done');
+  assert.equal(done.actualUsd, 1.25);
+  assert.equal(usage().length, 1);
+  assert.equal(usage()[0].estimated_cost, 1.25);
+  await adapter.poll({ generationId: 'cf_clip_9', submittedAt: 0 });
+  assert.equal(usage().length, 1, 'logged once');
+
+  // No task id ever reached the row: unknown for a while, then failed with an unknown charge.
+  store.put('generations', 'cf_clip_10', { id: 'cf_clip_10', user_id: store.user.id, type: 'video', status: 'pending', metadata: {} });
+  assert.equal((await adapter.poll({ generationId: 'cf_clip_10', submittedAt: 1_000 })).status, 'unknown');
+  clock = 1_000 + UNCONFIRMED_GIVE_UP_MS + 1;
+  const gaveUp = await adapter.poll({ generationId: 'cf_clip_10', submittedAt: 1_000 });
+  assert.deepEqual([gaveUp.status, gaveUp.charged, gaveUp.code], ['failed', null, 'unconfirmed_timeout']);
 });
 
 test('mix model: tracks from the plan, validated changes, clip timing and timeline audio', () => {
