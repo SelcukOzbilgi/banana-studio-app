@@ -16,7 +16,8 @@
 import { randomUUID } from 'node:crypto';
 import { getBudgetCapUsd } from '../../../../src/lib/contentFactory/budget.ts';
 import { resolveFormat } from '../plan/formats/index.mjs';
-import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePrompt, composeSceneVideoPrompt } from '../plan/compose.mjs';
+import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePrompt } from '../plan/compose.mjs';
+import { clipRequest } from '../av/clips.mjs';
 import {
   ADAPTER_OF, IN_FLIGHT, PENDING, PHASES, STATUS, TERMINAL, attemptGenerationId, authorizeAttempt, budgetView, buildQuote, checkApproval,
   isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt, unitPrice,
@@ -82,10 +83,15 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
     const remaining = ctx.plan ? quoteOf(project, production, { phases: [...PHASES] }, 'cart') : null;
     return {
       projectId: project.id, revision: production.revision, paymentMode: ctx.paymentMode, planGeneration: ctx.planGeneration,
-      available, folder: production.folder, unitPrices: { image: unitPrice('still', prices()), video: unitPrice('video', prices()) },
+      available, folder: production.folder, unitPrices: { image: unitPrice('still', prices()), video: unitPrice('video', prices(), 5) },
       items: items.map(item => publicItem(item, production.items[item.id], ctx.planGeneration)),
       budget: { ...budget, approvedUsd: round4(budget.pendingUsd + budget.inFlightUsd), remainingUsd: remaining?.totalUsd ?? 0, remainingApprox: !!remaining?.approximate },
       cart,
+      // What each clip request will be before it is paid for (clip inspector): prompt, seconds, aspect, model.
+      clips: ctx.plan ? Object.fromEntries(items.filter(item => item.kind === 'video').map(item => {
+        const scene = ctx.plan.scenes.find(s => s.id === item.ref);
+        return [item.ref, scene ? clipRequest(ctx.plan, scene) : null];
+      }).filter(([, request]) => request)) : {},
       active: hasWork(production),
     };
   }
@@ -102,7 +108,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       attempts: (item?.attempts ?? []).map(a => ({
         n: a.n, status: a.status, estimateUsd: a.estimateUsd, verified: !!a.verified, actualUsd: a.actualUsd ?? null, charged: a.charged ?? null,
         basePrompt: a.basePrompt ?? null, createdAt: a.createdAt ?? null, submittedAt: a.submittedAt ?? null, finishedAt: a.finishedAt ?? null,
-        waitReason: a.waitReason ?? null, error: a.error ?? null, planGeneration: a.planGeneration ?? null,
+        waitReason: a.waitReason ?? null, error: a.error ?? null, planGeneration: a.planGeneration ?? null, fullPrompt: a.fullPrompt ?? null,
         asset: a.asset ? { ...a.asset, url: mediaUrl(a.asset.storagePath) } : null,
       })),
     };
@@ -142,7 +148,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
         const item = production.items[line.itemId] ??= { id: line.itemId, kind: line.kind, ref: line.ref, locked: false, selected: null, attempts: [] };
         item.attempts.push({
           n: line.n, status: STATUS.QUEUED, approvalId: approval.id, estimateUsd: line.estimateUsd, verified: line.verified,
-          basePrompt: line.basePrompt, planGeneration: ctx.planGeneration, generationId: attemptGenerationId(project.id, line.itemId, line.n),
+          basePrompt: line.basePrompt, planGeneration: ctx.planGeneration, ...(line.seconds ? { seconds: line.seconds } : {}), generationId: attemptGenerationId(project.id, line.itemId, line.n),
           createdAt: now, submittedAt: null, finishedAt: null, actualUsd: null, charged: null, asset: null, error: null, waitReason: null,
         });
       }
@@ -276,10 +282,12 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       return { ...base, prompt: `${prompt}${avoid}`.slice(0, MAX_PROMPT), aspectRatio: plan.aspectRatio || '9:16', references };
     }
     if (item.kind === 'video') {
+      // The approved still is the first frame; the locked looks go into the prompt (av/clips.mjs).
       const still = selectedAttempt(production.items[`still:${scene.id}`]);
-      const motion = attempt.basePrompt ?? scene.videoPrompt ?? '';
-      const prompt = composeSceneVideoPrompt(plan, { ...scene, kind: 'video', videoPrompt: motion }) ?? motion;
-      return { ...base, prompt: prompt.slice(0, MAX_PROMPT), aspectRatio: plan.aspectRatio || '9:16', durationSec: format?.rules?.videoClipBillSec ?? 5, firstFrame: still?.asset ? { storagePath: still.asset.storagePath } : null };
+      const request = clipRequest(plan, scene, { motion: attempt.basePrompt ?? scene.videoPrompt ?? '' });
+      // The approved length is what was priced; a later scene edit never makes a longer (dearer) clip.
+      return { ...base, prompt: request.prompt.slice(0, MAX_PROMPT), aspectRatio: request.aspectRatio, durationSec: attempt.seconds ?? request.durationSec, model: request.model, quality: request.quality,
+        firstFrame: still?.asset ? { storagePath: still.asset.storagePath } : null };
     }
     return { ...base, prompt: '' };
   }

@@ -16,10 +16,12 @@
 
 import { LOCAL_AUTH } from '../../context.mjs';
 import { FACTORY_IMAGE_MODEL, FACTORY_IMAGE_RESOLUTION } from './store.mjs';
+import { VIDEO_MODEL_LIMITS } from '../av/clips.mjs';
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
 export const FACTORY_VIDEO_MODEL = 'seedance-2.5';
 export const FACTORY_VIDEO_QUALITY = '720p';
+const CLIP_ASPECTS = new Set(VIDEO_MODEL_LIMITS[FACTORY_VIDEO_MODEL].aspects);
 
 /** Calls an existing route handler in-process as the signed-in local user. */
 export async function invokeRoute(route, { method, body, query = {} }) {
@@ -118,7 +120,8 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
       }
       const body = {
         provider: 'wiro', videoModel: FACTORY_VIDEO_MODEL, generationId: job.generationId, mode: 'image_to_video', prompt: job.prompt,
-        duration: Math.max(4, Math.round(job.durationSec ?? 5)), quality: FACTORY_VIDEO_QUALITY, aspectRatio: job.aspectRatio === '16:9' || job.aspectRatio === '1:1' ? job.aspectRatio : '9:16',
+        // Seconds and aspect come from av/clips.mjs, already inside the model's limits; anything else is refused by the route before the Run.
+        duration: Math.min(30, Math.max(4, Math.round(job.durationSec ?? 5))), quality: FACTORY_VIDEO_QUALITY, aspectRatio: CLIP_ASPECTS.has(job.aspectRatio) ? job.aspectRatio : '9:16',
         generateAudio: false, imageUrls: [workspace.mediaUrl(job.firstFrame.storagePath)],
       };
       const answer = await invokeRoute(seedance, { method: 'POST', body });
