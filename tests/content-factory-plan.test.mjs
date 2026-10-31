@@ -69,7 +69,7 @@ const errorCodes = result => result.errors.map(e => e.code);
 // Schema
 
 test('plan schema stays inside the structured-output subset Claude CLI accepts', () => {
-  const forbidden = ['maxItems', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'pattern', 'oneOf', 'format', '$ref', 'if', 'then', 'not'];
+  const forbidden = ['$schema', 'maxItems', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'pattern', 'oneOf', 'format', '$ref', 'if', 'then', 'not'];
   const walk = (node, path) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) return node.forEach((child, i) => walk(child, `${path}[${i}]`));

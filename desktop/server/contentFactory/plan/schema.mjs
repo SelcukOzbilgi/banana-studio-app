@@ -7,6 +7,8 @@
 //    maxItems), so the model schema uses: type, enum, anyOf, properties,
 //    required (every key), additionalProperties:false, items, minItems 0/1.
 //    Every dropped constraint is written into the field description instead.
+//    No `$schema` key: the CLI's validator cannot resolve the draft-2020-12
+//    meta-schema URI and rejects the whole argument (seen in the smoke run).
 // 2. validatePlan(plan, format) enforces the full format rules in code and
 //    returns structured issues the repair prompt and the UI both use.
 
@@ -69,7 +71,6 @@ export function buildPlanSchema(format, { lang } = {}) {
     identityAnchors: arr(str(), `${r.identityAnchors.min}–${r.identityAnchors.max} short, unchanging English visual cues repeated in every scene prompt.`, true),
   });
   return {
-    $schema: 'https://json-schema.org/draft/2020-12/schema',
     title: 'ContentFactoryEpisodePlan',
     ...obj({
       schemaVersion: enumOf([PLAN_SCHEMA_VERSION]),
@@ -111,7 +112,6 @@ export function buildPlanSchema(format, { lang } = {}) {
 /** Critic output. Findings are concrete and point at a scene when they can. */
 export function buildCritiqueSchema() {
   return {
-    $schema: 'https://json-schema.org/draft/2020-12/schema',
     title: 'ContentFactoryPlanCritique',
     ...obj({
       verdict: enumOf(['approve', 'revise'], '"revise" when any blocker or major finding exists.'),
