@@ -1,0 +1,204 @@
+// Fork: Content Factory text endpoints for the desktop server.
+//   POST /api/content-factory-enhance        topic Enhance (one schema'd call, answers directly)
+//   POST /api/content-factory-plan           start a plan run ({ projectId, mode?: 'plan'|'critique' })
+//   GET  /api/content-factory-plan?projectId progress / result of the latest run (polled)
+//   POST /api/content-factory-plan-cancel    stop the running plan ({ projectId })
+// The provider is the `contentFactory` Enhance badge slot saved in the store;
+// the critic switch is the project's `planner.critic`. Runners are injected,
+// so tests use fakes; production wires createClaudeRunner/createGeminiRunner.
+import { requireUser } from '../auth.mjs';
+import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
+import { PlanError, critiquePlan, generatePlan } from './plan/engine.mjs';
+import { resolveFormat } from './plan/formats/index.mjs';
+import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from './plan/providers.mjs';
+import { readProject, reviewVideoScenes, saveCritique, savePlanResult, seriesCharacters } from './planStore.mjs';
+import { enhanceTopic } from './topicEnhance.mjs';
+
+const PROVIDER_BY_MODEL = { 'anthropic/claude-opus-5.5': 'claude', 'gemini-3.8-flash': 'gemini' };
+const MODEL_BY_PROVIDER = { claude: PLAN_CLAUDE_MODEL, gemini: PLAN_GEMINI_MODEL };
+const LANGS = new Set(['tr', 'en']);
+/** Finished runs stay readable this long so a poll after the end still sees the outcome. */
+const KEEP_FINISHED_MS = 15 * 60_000;
+const MAX_RUNNING = 2;
+
+const ROUTE_MESSAGES = {
+  not_found: { tr: 'Taslak bulunamadı. Önce kaydet.', en: 'Draft not found. Save it first.' },
+  free_mode: { tr: 'Stilsiz modda plan motoru henüz yok; bir format seç.', en: 'Free mode has no plan engine yet; pick a format.' },
+  running: { tr: 'Bu bölüm için plan zaten yazılıyor.', en: 'A plan is already being written for this episode.' },
+  busy: { tr: 'Aynı anda en fazla iki plan yazılabilir. Birinin bitmesini bekle.', en: 'At most two plans run at once. Wait for one to finish.' },
+  no_plan: { tr: 'Eleştirilecek bir plan yok.', en: 'There is no plan to critique.' },
+  conflict: { tr: 'Plan bu sırada değişti; eleştiri kaydedilmedi. Yeniden çalıştır.', en: 'The plan changed meanwhile; the critique was not saved. Run it again.' },
+  unexpected: { tr: 'Plan kaydedilemedi.', en: 'The plan could not be saved.' },
+};
+const routeError = code => ({ code, ...ROUTE_MESSAGES[code] });
+const planErrorBody = error => error instanceof PlanError
+  ? { code: error.code, tr: error.messages.tr, en: error.messages.en }
+  : routeError('unexpected');
+
+/** Which provider the contentFactory badge slot points at (default Claude). */
+export const factoryProvider = workspace => PROVIDER_BY_MODEL[sanitizeEnhanceTextModels(workspace.setting('enhanceTextModels')).contentFactory] ?? 'claude';
+const factoryLanguage = (workspace, requested) => LANGS.has(requested) ? requested : LANGS.has(workspace.setting('contentFactorySettings')?.language) ? workspace.setting('contentFactorySettings').language : 'tr';
+
+/**
+ * @param {{
+ *   workspace: any,
+ *   claudeLocator?: { refresh(): Promise<{ available: boolean, path?: string, error?: string }> },
+ *   geminiHandler?: (req: any, res: any) => Promise<unknown>,
+ *   runners?: (req: any) => { runClaude?: Function, runGemini?: Function },
+ *   clock?: { now(): number },
+ *   log?: (line: string) => void,
+ * }} options
+ */
+export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHandler, runners, clock = { now: () => Date.now() }, log = line => console.info(line) }) {
+  const buildRunners = runners ?? (req => ({
+    ...(claudeLocator ? { runClaude: createClaudeRunner({ locator: claudeLocator }) } : {}),
+    ...(geminiHandler ? { runGemini: createGeminiRunner({ handler: geminiHandler, request: req }) } : {}),
+  }));
+  /** projectId → run. One live run per project. */
+  const runs = new Map();
+
+  const prune = () => {
+    const now = clock.now();
+    for (const [id, run] of runs) if (run.status !== 'running' && now - run.finishedAt > KEEP_FINISHED_MS) runs.delete(id);
+  };
+
+  // Subscription calls cost nothing per request (0, like claudeText.mjs);
+  // Gemini's price depends on tokens the shared estimator lives client-side, so it stays unknown (null).
+  const logUsage = async (user, provider, prompt) => {
+    try {
+      await workspace.client(true).from('usage_logs').insert({
+        user_id: user.id, action: 'enhance', model: MODEL_BY_PROVIDER[provider], prompt: prompt.slice(0, 500), image_count: 0,
+        estimated_cost: provider === 'claude' ? 0 : null,
+      });
+    } catch { /* usage logging never fails a finished run */ }
+  };
+
+  const publicRun = run => run && {
+    runId: run.runId, mode: run.mode, status: run.status, stage: run.stage, provider: run.provider, critic: run.critic,
+    startedAt: run.startedAt, finishedAt: run.finishedAt ?? null,
+    steps: run.steps.map(({ step, provider, status, durationMs }) => ({ step, provider, status, durationMs: durationMs ?? null })),
+    error: run.error ?? null, warnings: run.warnings ?? [], planRevision: run.planRevision ?? null,
+  };
+
+  /** Wraps the runners so every provider call shows up as a progress step. */
+  const tracked = (run, deps) => Object.fromEntries(Object.entries(deps).map(([key, fn]) => [key, async request => {
+    const entry = { step: request.step, provider: key === 'runClaude' ? 'claude' : 'gemini', status: 'running', startedAt: clock.now() };
+    run.stage = request.step; run.steps.push(entry);
+    try { const output = await fn(request); entry.status = 'ok'; return output; }
+    catch (error) { entry.status = run.abort.signal.aborted ? 'cancelled' : 'failed'; throw error; }
+    finally { entry.durationMs = clock.now() - entry.startedAt; }
+  }]));
+
+  async function execute(run, project, deps, user) {
+    try {
+      if (run.mode === 'critique') {
+        const state = project.planState;
+        const result = await critiquePlan({ format: state.formatId, plan: state.plan, provider: run.provider, lang: run.lang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
+        try {
+          const saved = saveCritique(workspace, project.id, result, state.planRevision);
+          run.planRevision = saved.planState.planRevision;
+        } catch (error) {
+          if (error.code === 'CF_CONFLICT') { run.status = 'failed'; run.error = routeError('conflict'); return; }
+          throw error;
+        }
+      } else {
+        const result = await generatePlan({
+          format: project.formatId, topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
+          series: { title: project.seriesTitle, episodeNumber: project.episodeNumber },
+          characters: seriesCharacters(workspace, project), signal: run.abort.signal,
+        }, { ...tracked(run, deps), clock });
+        const saved = savePlanResult(workspace, project.id, result);
+        run.planRevision = saved.planState.planRevision;
+        run.warnings = result.warnings;
+      }
+      run.status = 'done';
+    } catch (error) {
+      run.status = error?.code === 'aborted' ? 'cancelled' : 'failed';
+      run.error = planErrorBody(error);
+      if (!(error instanceof PlanError)) console.warn(`[content-factory] plan run failed: ${error?.message ?? error}`);
+    } finally {
+      run.finishedAt = clock.now(); run.stage = null;
+      log(`[content-factory] ${run.mode} status=${run.status} provider=${run.provider} calls=${run.steps.length} ms=${run.finishedAt - run.startedAt}`);
+      if (run.steps.length) await logUsage(user, run.provider, `Content Factory · ${run.mode === 'critique' ? 'critic' : 'plan'}: ${project.topic}`);
+    }
+  }
+
+  async function plan(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = await requireUser(req, res);
+    if (!user) return;
+    prune();
+    if (req.method === 'GET') {
+      let project;
+      try { project = readProject(workspace, req.query?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+      return res.status(200).json({ run: publicRun(runs.get(project?.id ?? req.query.projectId)) ?? null });
+    }
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const lang = factoryLanguage(workspace, req.body?.lang);
+    const mode = req.body?.mode === 'critique' ? 'critique' : 'plan';
+    let project;
+    try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); }
+    const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
+    if (!project) return reject(404, 'not_found');
+    if (mode === 'plan' && !resolveFormat(project.formatId)) return reject(400, 'free_mode');
+    if (mode === 'critique' && !project.planState?.plan) return reject(409, 'no_plan');
+    if (runs.get(project.id)?.status === 'running') return reject(409, 'running');
+    if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNNING) return reject(429, 'busy');
+    const run = {
+      runId: `${project.id}:${clock.now()}`, mode, status: 'running', stage: null, lang,
+      provider: factoryProvider(workspace), critic: mode === 'critique' ? true : project.planner?.critic !== false,
+      startedAt: clock.now(), steps: [], abort: new AbortController(),
+    };
+    runs.set(project.id, run);
+    run.done = execute(run, project, buildRunners(req), user);
+    return res.status(202).json({ run: publicRun(run) });
+  }
+
+  async function cancel(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!await requireUser(req, res)) return;
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const run = runs.get(String(req.body?.projectId ?? ''));
+    if (!run || run.status !== 'running') return res.status(200).json({ run: publicRun(run) ?? null, cancelled: false });
+    run.abort.abort();
+    return res.status(200).json({ run: publicRun(run), cancelled: true });
+  }
+
+  async function enhance(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const lang = factoryLanguage(workspace, req.body?.lang);
+    const formatId = req.body?.formatId;
+    if (formatId != null && !resolveFormat(formatId)) return res.status(400).json({ error: lang === 'tr' ? 'Bilinmeyen format.' : 'Unknown format.' });
+    let project = null;
+    if (req.body?.projectId != null) { try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json({ error: 'Invalid project id.' }); } }
+    const provider = factoryProvider(workspace);
+    // A closed request (the panel cancelled or closed) stops the CLI.
+    const abort = new AbortController();
+    const close = () => { if (!res.writableEnded) abort.abort(); };
+    res.on?.('close', close);
+    try {
+      const result = await enhanceTopic({
+        topic: req.body?.topic, format: formatId ? resolveFormat(formatId) : null, provider, lang,
+        characters: project ? seriesCharacters(workspace, project) : [], signal: abort.signal,
+      }, buildRunners(req));
+      await logUsage(user, provider, `Content Factory · topic: ${result.originalTopic}`);
+      log(`[content-factory] enhance status=done provider=${provider}`);
+      return res.status(200).json({ result });
+    } catch (error) {
+      const body = planErrorBody(error);
+      const status = error.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long'].includes(error.code) ? 400 : error.code === 'provider_unavailable' ? 503 : 502;
+      log(`[content-factory] enhance status=${status} provider=${provider}`);
+      if (res.writableEnded || res.destroyed) return;
+      return res.status(status).json({ error: body[lang], code: body.code, messages: body });
+    } finally { res.off?.('close', close); }
+  }
+
+  return {
+    routes: { 'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel },
+    /** Test hook: waits for a project's current run to settle. */
+    settled: projectId => runs.get(projectId)?.done ?? Promise.resolve(),
+  };
+}

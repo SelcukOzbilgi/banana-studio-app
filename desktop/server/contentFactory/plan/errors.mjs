@@ -13,6 +13,7 @@ const MESSAGES = {
   invalid_plan: { tr: p => `Plan doğrulamadan geçmiyor (${p.count} hata); eleştiriden önce düzeltilmeli.`, en: p => `The plan fails validation (${p.count} errors); fix it before the critique.` },
   bad_critique: { tr: p => `${p.label} eleştiriyi beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the critique in the expected format. Try again.` },
   aborted: { tr: () => 'Plan üretimi iptal edildi.', en: () => 'Plan generation was cancelled.' },
+  bad_enhance: { tr: p => `${p.label} konu önerisini beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the topic suggestion in the expected format. Try again.` },
 };
 
 export const STEP_LABELS = {
@@ -20,6 +21,7 @@ export const STEP_LABELS = {
   repair: { tr: 'onarım', en: 'repair' },
   critic: { tr: 'eleştiri', en: 'critique' },
   revise: { tr: 'düzeltme', en: 'revision' },
+  enhance: { tr: 'konu iyileştirme', en: 'topic enhance' },
 };
 
 export const PROVIDER_LABELS = { claude: 'Claude (abonelik)', gemini: 'Gemini 3.8 Flash' };

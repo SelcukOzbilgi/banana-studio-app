@@ -10,6 +10,7 @@ import { createClaudeCliLocator } from './claudeCli.mjs';
 import { createClaudeStatusHandler, createClaudeTextHandler } from './claudeText.mjs';
 import { createJobLoop } from './jobLoop.mjs';
 import { createWiroCatalog } from './wiroCatalog.mjs';
+import { createContentFactoryRoutes } from './contentFactory/routes.mjs';
 import { wiroPost } from '../../api/_lib/wiro.ts';
 import { runImageJob, ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
 import openaiText from '../../api/openai-text-generate.ts';
@@ -54,6 +55,7 @@ const claude={refresh:async()=>{const state=await claudeLocator.refresh();if(sta
 routes['claude-cli-text-generate']=createClaudeTextHandler({locator:claude});
 routes['claude-cli-status']=createClaudeStatusHandler({locator:claude,saveConfigured:value=>workspace.setting('claudeCliPath',value)});
 routes['gemini-status']=async(req,res)=>{if(req.method==='GET')await claude.refresh();return geminiStatus(req,res);};
+Object.assign(routes,createContentFactoryRoutes({workspace,claudeLocator:claude,geminiHandler:geminiGenerate}).routes);
 routes['wiro-models']=createWiroCatalog({workspace,post:(path,body)=>wiroPost(path,body)});
 routes['seedance-video']=async(req,res)=>{
  if(req.method==='POST'){

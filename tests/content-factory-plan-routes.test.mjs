@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LocalWorkspace } from '../desktop/server/store.mjs';
+import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
+import { createContentFactoryRoutes, factoryProvider } from '../desktop/server/contentFactory/routes.mjs';
+import { buildTopicEnhanceSchema, enhanceTopic, normalizeTopicEnhance } from '../desktop/server/contentFactory/topicEnhance.mjs';
+import { validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
+import { approveCritique, topicAnswer, validPlan } from './fixtures/content-factory-plan.mjs';
+
+// Fork: Content Factory plan endpoints with fake runners only. No CLI, no
+// Gemini, no network: every provider answer below is canned JSON.
+
+let dir, store;
+test.beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-cf-routes-')); store = new LocalWorkspace(dir); setWorkspace(store); });
+test.afterEach(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+const rpc = (name, args = {}) => store.execute({ rpc: name, args }, false);
+const ok = (name, args) => { const result = rpc(name, args); assert.equal(result.error, null, `${name}: ${result.error?.message}`); return result.data; };
+const TOPIC = 'Poyraz vs Lodos, köprüde gün batımı düellosu';
+const newProject = (draft = {}) => ok('create_content_factory_project', { p_draft: { topic: TOPIC, formatId: 'bogaz-duellosu', ...draft } });
+
+function fakeRes() {
+  const listeners = {};
+  const res = {
+    statusCode: 200, body: undefined, writableEnded: false, destroyed: false, headers: {},
+    setHeader(name, value) { res.headers[name] = value; return res; },
+    status(code) { res.statusCode = code; return res; },
+    json(body) { res.body = body; res.writableEnded = true; return res; },
+    on(event, fn) { (listeners[event] ??= []).push(fn); return res; },
+    off(event, fn) { listeners[event] = (listeners[event] ?? []).filter(f => f !== fn); return res; },
+    emit(event) { (listeners[event] ?? []).forEach(fn => fn()); },
+  };
+  return res;
+}
+const request = (method, body, query) => ({ method, body, query, headers: {}, [LOCAL_AUTH]: true });
+async function call(handler, method, body, query) { const res = fakeRes(); await handler(request(method, body, query), res); return res; }
+
+/** Fake runner that answers per step and records every request. */
+function fakeRunner(answers = {}) {
+  const calls = [];
+  const run = async req => {
+    calls.push(req);
+    const answer = answers[req.step];
+    if (typeof answer === 'function') return answer(req);
+    if (answer instanceof Error) throw answer;
+    return { text: JSON.stringify(answer ?? (req.step === 'critic' ? approveCritique() : validPlan())), usage: { input_tokens: 10, output_tokens: 20 } };
+  };
+  return { run, calls };
+}
+
+function setup({ claude = fakeRunner(), gemini = fakeRunner(), clock } = {}) {
+  const logs = [];
+  const api = createContentFactoryRoutes({ workspace: store, runners: () => ({ runClaude: claude.run, runGemini: gemini.run }), log: line => logs.push(line), ...(clock ? { clock } : {}) });
+  return { ...api, ...api.routes, claude, gemini, logs };
+}
+const usageRows = () => store.execute({ table: 'usage_logs', op: 'select', columns: '*' }, true).data ?? [];
+
+test('plan: start → poll → plan, critique and usage are stored on the project', async () => {
+  const api = setup();
+  const project = newProject();
+  const started = await call(api['content-factory-plan'], 'POST', { projectId: project.id, lang: 'tr' });
+  assert.equal(started.statusCode, 202);
+  assert.equal(started.body.run.status, 'running');
+  assert.equal(started.body.run.provider, 'claude', 'the contentFactory badge slot defaults to Claude');
+  assert.equal(started.body.run.critic, true, 'critic follows the project (default on)');
+  await api.settled(project.id);
+
+  const polled = await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id });
+  assert.equal(polled.body.run.status, 'done');
+  assert.deepEqual(polled.body.run.steps.map(s => [s.step, s.status]), [['plan', 'ok'], ['critic', 'ok']]);
+  assert.equal(polled.body.run.stage, null);
+
+  const saved = ok('get_content_factory_project', { p_id: project.id });
+  assert.equal(saved.step, 'plan', 'a setup-step draft moves to the plan step');
+  assert.equal(saved.revision, project.revision, 'plan writes do not bump the draft revision (no autosave conflicts)');
+  assert.equal(saved.planState.planRevision, 1);
+  assert.equal(saved.planState.plan.scenes.length, 12);
+  assert.equal(saved.planState.critique.verdict, 'approve');
+  assert.equal(saved.planState.validation.ok, true);
+  assert.equal(saved.planState.run.usage.calls, 2);
+  assert.equal(saved.planState.run.usage.inputTokens, 20);
+  assert.deepEqual(saved.planState.format.motionIfStill.slice(0, 2), ['ken-burns-in', 'ken-burns-out']);
+  assert.equal(saved.planState.plan.costEstimate.videoClips, 3);
+
+  const usage = usageRows();
+  assert.equal(usage.length, 1, 'one usage row per plan run');
+  assert.equal(usage[0].action, 'enhance');
+  assert.equal(usage[0].model, 'anthropic/claude-opus-5.5');
+  assert.equal(Number(usage[0].estimated_cost), 0, 'subscription calls cost 0');
+  assert.ok(usage[0].prompt.startsWith(`Content Factory · plan: ${TOPIC}`));
+});
+
+test('plan: critic off on the project means one call; Gemini slot runs Gemini', async () => {
+  ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
+  const api = setup();
+  assert.equal(factoryProvider(store), 'gemini');
+  const project = newProject({ planner: { strategy: 'single', critic: false } });
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  assert.equal(api.claude.calls.length, 0);
+  assert.deepEqual(api.gemini.calls.map(c => c.step), ['plan']);
+  const saved = ok('get_content_factory_project', { p_id: project.id });
+  assert.equal(saved.planState.critique, null);
+  assert.equal(usageRows()[0].model, 'gemini-3.8-flash');
+  assert.equal(usageRows()[0].estimated_cost, null, 'Gemini cost is unknown here, never a made-up number');
+});
+
+test('plan: refuses unknown, free-mode and duplicate runs; GET with a bad id is 400', async () => {
+  let release;
+  const slow = fakeRunner({ plan: () => new Promise(resolve => { release = () => resolve({ text: JSON.stringify(validPlan()) }); }) });
+  const api = setup({ claude: slow });
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: 'missing' })).statusCode, 404);
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: '../x' })).statusCode, 400);
+  const free = newProject({ styleMode: 'free', formatId: null });
+  const refused = await call(api['content-factory-plan'], 'POST', { projectId: free.id, lang: 'en' });
+  assert.equal(refused.statusCode, 400);
+  assert.equal(refused.body.code, 'free_mode');
+  assert.match(refused.body.error, /Free mode/);
+  assert.match(refused.body.messages.tr, /Stilsiz/);
+
+  const project = newProject();
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: project.id })).statusCode, 202);
+  await new Promise(resolve => setImmediate(resolve));
+  const twice = await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  assert.equal(twice.statusCode, 409);
+  assert.equal(twice.body.code, 'running');
+  const progress = await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id });
+  assert.equal(progress.body.run.stage, 'plan', 'progress names the running step');
+  release();
+  await api.settled(project.id);
+  assert.equal((await call(api['content-factory-plan'], 'GET', undefined, { projectId: '../x' })).statusCode, 400);
+  assert.equal((await call(api['content-factory-plan'], 'PUT', {})).statusCode, 405);
+});
+
+test('cancel aborts the runner signal and leaves the project without a plan', async () => {
+  let seen;
+  const hanging = fakeRunner({ plan: req => new Promise((_, reject) => { seen = req.signal; req.signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { code: 'aborted' }))); }) });
+  const api = setup({ claude: hanging });
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await new Promise(resolve => setImmediate(resolve));
+  const cancelled = await call(api['content-factory-plan-cancel'], 'POST', { projectId: project.id });
+  assert.equal(cancelled.body.cancelled, true);
+  await api.settled(project.id);
+  assert.equal(seen.aborted, true);
+  const run = (await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+  assert.equal(run.status, 'cancelled');
+  assert.equal(run.error.code, 'aborted');
+  assert.match(run.error.tr, /iptal/);
+  assert.equal(run.steps[0].status, 'cancelled');
+  assert.equal(ok('get_content_factory_project', { p_id: project.id }).planState, undefined);
+  const again = await call(api['content-factory-plan-cancel'], 'POST', { projectId: project.id });
+  assert.equal(again.body.cancelled, false, 'cancelling a finished run is a no-op');
+});
+
+test('a failing provider ends the run with a TR/EN error; nothing is stored', async () => {
+  const api = setup({ claude: fakeRunner({ plan: new Error('Claude CLI bulunamadı.') }) });
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const run = (await call(api['content-factory-plan'], 'GET', undefined, { projectId: project.id })).body.run;
+  assert.equal(run.status, 'failed');
+  assert.equal(run.error.code, 'provider_failed');
+  assert.match(run.error.tr, /Claude CLI bulunamadı/);
+  assert.match(run.error.en, /failed during planning/);
+  assert.equal(ok('get_content_factory_project', { p_id: project.id }).planState, undefined);
+});
+
+test('a second episode reuses the series characters as locked looks', async () => {
+  const api = setup();
+  const first = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: first.id });
+  await api.settled(first.id);
+  const second = ok('create_content_factory_project', { p_draft: { topic: 'Rövanş', formatId: 'bogaz-duellosu' }, p_series_id: first.seriesId });
+  const changed = validPlan();
+  changed.characters[0].lockedLook = 'A different look the model invented.';
+  api.claude.calls.length = 0;
+  const api2 = setup({ claude: fakeRunner({ plan: { ...changed } }) });
+  await call(api2['content-factory-plan'], 'POST', { projectId: second.id });
+  await api2.settled(second.id);
+  assert.match(api2.claude.calls[0].user, /Original anime fighter POYRAZ/, 'locked characters are sent to the planner');
+  const saved = ok('get_content_factory_project', { p_id: second.id });
+  assert.equal(saved.planState.plan.characters[0].lockedLook, 'Original anime fighter POYRAZ, distinctive outfit and weapon.');
+});
+
+test('critique mode runs exactly one critic call on the stored plan', async () => {
+  const api = setup();
+  const project = newProject({ planner: { strategy: 'single', critic: false } });
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const critic = { ...approveCritique(), verdict: 'revise', findings: [{ sceneId: 's01', severity: 'major', rule: 'hook', problem: 'Zayıf.', suggestion: 'Güçlendir.' }] };
+  const api2 = setup({ claude: fakeRunner({ critic }) });
+  const none = newProject();
+  assert.equal((await call(api2['content-factory-plan'], 'POST', { projectId: none.id, mode: 'critique' })).statusCode, 409);
+  await call(api2['content-factory-plan'], 'POST', { projectId: project.id, mode: 'critique' });
+  await api2.settled(project.id);
+  assert.deepEqual(api2.claude.calls.map(c => c.step), ['critic']);
+  const saved = ok('get_content_factory_project', { p_id: project.id });
+  assert.equal(saved.planState.critique.verdict, 'revise');
+  assert.equal(saved.planState.planRevision, 2);
+});
+
+test('plan edits persist with their own revision; shape is enforced, video count is not', async () => {
+  const api = setup();
+  const project = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const state = ok('get_content_factory_project', { p_id: project.id }).planState;
+  const edited = structuredClone(state.plan);
+  // Six video scenes: above the format's 0–4, allowed in review as information.
+  for (const i of [1, 2, 3]) { edited.scenes[i].kind = 'video'; edited.scenes[i].videoPrompt = 'Wind spirals.'; edited.scenes[i].motionIfStill = null; }
+  edited.scenes[0].imagePrompt = 'Edited prompt.';
+  const saved = ok('update_content_factory_plan', { p_id: project.id, p_plan: edited, p_plan_revision: state.planRevision });
+  assert.equal(saved.planRevision, state.planRevision + 1);
+  assert.equal(saved.plan.scenes[0].imagePrompt, 'Edited prompt.');
+  assert.equal(saved.plan.costEstimate.videoClips, 6, 'cost counts follow the edit');
+  assert.ok(!saved.reviewValidation.errors.some(e => e.code === 'video_count'), 'any video count is fine in review');
+  assert.ok(saved.editedAt > 0);
+  const reread = ok('get_content_factory_project', { p_id: project.id });
+  assert.equal(reread.planState.plan.scenes[0].imagePrompt, 'Edited prompt.');
+  assert.equal(reread.revision, project.revision, 'draft revision untouched');
+
+  assert.equal(rpc('update_content_factory_plan', { p_id: project.id, p_plan: edited, p_plan_revision: state.planRevision }).error.code, 'CF_CONFLICT');
+  const broken = structuredClone(edited); broken.scenes[0].kind = 'animated';
+  assert.equal(rpc('update_content_factory_plan', { p_id: project.id, p_plan: broken, p_plan_revision: saved.planRevision }).error.code, 'CF_INVALID');
+  const extra = structuredClone(edited); extra.characters.pop();
+  assert.equal(rpc('update_content_factory_plan', { p_id: project.id, p_plan: extra, p_plan_revision: saved.planRevision }).error.code, 'CF_INVALID');
+  assert.equal(rpc('update_content_factory_plan', { p_id: project.id, p_plan: edited }).error.code, 'CF_INVALID');
+  assert.equal(rpc('update_content_factory_plan', { p_id: newProject().id, p_plan: edited, p_plan_revision: 1 }).error.code, 'CF_NOT_FOUND');
+  // The draft path still cannot write planState.
+  assert.equal(rpc('update_content_factory_project', { p_id: project.id, p_revision: project.revision, p_patch: { planState: null } }).error.code, 'CF_INVALID');
+});
+
+test('topic Enhance: schema, provider from the badge slot, usage row, errors', async () => {
+  const api = setup({ claude: fakeRunner({ enhance: topicAnswer() }) });
+  const res = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, formatId: 'bogaz-duellosu', lang: 'tr' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.result.hookOptions.length, 3);
+  assert.equal(res.body.result.provider, 'claude');
+  assert.deepEqual(res.body.result.risks, []);
+  const sent = api.claude.calls[0];
+  assert.equal(sent.step, 'enhance');
+  assert.deepEqual(sent.schema, buildTopicEnhanceSchema());
+  assert.match(sent.user, /Boğaz Düellosu/);
+  assert.match(sent.system, /Turkish/);
+  assert.ok(usageRows()[0].prompt.startsWith('Content Factory · topic: '));
+
+  assert.equal((await call(api['content-factory-enhance'], 'POST', { topic: '   ' })).statusCode, 400);
+  assert.equal((await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, formatId: 'nope' })).statusCode, 400);
+  assert.equal((await call(api['content-factory-enhance'], 'GET')).statusCode, 405);
+  const bad = setup({ claude: fakeRunner({ enhance: { improvedTopic: 'x' } }) });
+  const badRes = await call(bad['content-factory-enhance'], 'POST', { topic: TOPIC, lang: 'en' });
+  assert.equal(badRes.statusCode, 502);
+  assert.equal(badRes.body.code, 'bad_enhance');
+  assert.match(badRes.body.error, /expected format/);
+});
+
+test('topic Enhance: closing the request aborts the runner', async () => {
+  let signal;
+  const api = setup({ claude: fakeRunner({ enhance: req => new Promise((_, reject) => { signal = req.signal; req.signal.addEventListener('abort', () => reject(Object.assign(new Error('x'), { code: 'aborted' }))); }) }) });
+  const res = fakeRes();
+  const pending = api['content-factory-enhance'](request('POST', { topic: TOPIC }), res);
+  await new Promise(resolve => setImmediate(resolve));
+  res.emit('close');
+  await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(res.statusCode, 499);
+});
+
+test('unauthenticated requests are refused', async () => {
+  const api = setup();
+  const res = fakeRes();
+  await api['content-factory-plan']({ method: 'POST', body: {}, headers: {} }, res);
+  assert.equal(res.statusCode, 401);
+});
+
+test('topic Enhance helpers trim, dedupe and reject malformed answers', async () => {
+  assert.equal(validateSchema(topicAnswer(), buildTopicEnhanceSchema()).length, 0);
+  assert.equal(normalizeTopicEnhance({ ...topicAnswer(), hookOptions: [] }), null);
+  assert.equal(normalizeTopicEnhance({ ...topicAnswer(), extra: 1 }), null);
+  const many = normalizeTopicEnhance({ ...topicAnswer(), hookOptions: ['A', 'A', 'B', 'C', 'D'], risks: ['gerçek kişi adı', 'gerçek kişi adı'] });
+  assert.deepEqual(many.hookOptions, ['A', 'B', 'C']);
+  assert.deepEqual(many.risks, ['gerçek kişi adı']);
+  await assert.rejects(enhanceTopic({ topic: 'x', provider: 'gemini', lang: 'en' }, {}), error => error.code === 'provider_unavailable' && /not connected/.test(error.message));
+  const fenced = await enhanceTopic({ topic: 'x', provider: 'claude', lang: 'tr' }, { runClaude: async () => ({ text: '```json\n' + JSON.stringify(topicAnswer()) + '\n```' }) });
+  assert.equal(fenced.hookOptions[1], 'Boğaz kimin?');
+});

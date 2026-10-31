@@ -9,6 +9,7 @@ import {
   LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, sanitizeDraftPatch, summarizeProject,
 } from '../../../src/lib/contentFactory/project.ts';
 import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
+import { updatePlan } from './planStore.mjs';
 
 export const PROJECTS = 'content_factory_projects';
 const SETTINGS_KEY = 'contentFactorySettings';
@@ -22,7 +23,7 @@ const requireId = (id, what = 'project') => { if (!validId(id)) throw failure('C
 export const CONTENT_FACTORY_RPCS = new Set([
   'list_content_factory_projects', 'get_content_factory_project', 'create_content_factory_project',
   'update_content_factory_project', 'delete_content_factory_project',
-  'get_content_factory_settings', 'save_content_factory_settings',
+  'get_content_factory_settings', 'save_content_factory_settings', 'update_content_factory_plan',
 ]);
 export const isContentFactoryRpc = name => CONTENT_FACTORY_RPCS.has(name);
 
@@ -106,6 +107,7 @@ export function contentFactoryRpc(workspace, name, args = {}) {
       if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'language') || !LANGUAGES.has(value.language)) throw failure('CF_INVALID', 'Invalid Content Factory settings.');
       return workspace.setting(SETTINGS_KEY, { ...sanitizeSettings(workspace.setting(SETTINGS_KEY)), language: value.language });
     }
+    case 'update_content_factory_plan': return updatePlan(workspace, args);
     default: throw failure('CF_INVALID', 'Unknown Content Factory operation.');
   }
 }
