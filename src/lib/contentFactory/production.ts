@@ -27,6 +27,8 @@ export interface ProductionAttempt {
   waitReason: WaitReason | null;
   error: { code: string; message: string } | null;
   planGeneration: number | null;
+  /** The full text that went to the provider (prompt + locked looks + negatives), once sent. */
+  fullPrompt?: string | null;
   asset: ProductionAsset | null;
 }
 export interface ProductionItem {
@@ -42,7 +44,9 @@ export interface ProductionItem {
   stale: boolean;
   attempts: ProductionAttempt[];
 }
-export interface CartLine { itemId: string; n: number; kind: ProductionKind; phase: ProductionPhase; ref: string; label: string; estimateUsd: number; verified: boolean; regenerate: boolean }
+export interface CartLine { itemId: string; n: number; kind: ProductionKind; phase: ProductionPhase; ref: string; label: string; estimateUsd: number; verified: boolean; regenerate: boolean; /** Clips: requested seconds (the price follows them). */ seconds?: number }
+/** What one clip request will be before it is paid for (server: av/clips.mjs clipRequest). */
+export interface ClipRequest { model: string; slug: string; quality: string; mode: 'image_to_video'; generateAudio: boolean; durationSec: number; aspectRatio: string; prompt: string }
 export interface CartBudget {
   capUsd: number | null; spentUsd: number; inFlightUsd: number; pendingUsd: number; committedUsd: number; spentApprox: boolean;
   afterUsd: number; exceeds: boolean;
@@ -77,6 +81,8 @@ export interface ProductionView {
   items: ProductionItem[];
   budget: ProductionBudget;
   cart: CartQuote | null;
+  /** By scene id: the clip request each video scene would send now. */
+  clips?: Record<string, ClipRequest>;
   active: boolean;
   wiroConfigured: boolean;
 }
@@ -179,4 +185,29 @@ export function framesBlocker(view: ProductionView | null, hasPlan: boolean): Fr
   if (!view.wiroConfigured) return 'no_wiro';
   if (!view.cart?.lines.length) return view.items.some(isBusy) ? 'busy' : 'nothing';
   return null;
+}
+
+/** Changes whenever a scene's shown clip changes: the animatic recomposes on it. */
+export const clipsKey = (view: ProductionView | null): string =>
+  itemsOfKind(view, 'video').map(item => `${item.ref}:${shownAttempt(item)?.asset?.generationId ?? '-'}`).join('|');
+
+/** Why the clip cart cannot be approved yet (shown next to the disabled control). */
+export type VideoBlocker = 'no_plan' | 'no_video_scenes' | 'no_video_path' | 'no_wiro' | 'busy' | 'nothing';
+export function videoBlocker(view: ProductionView | null, hasPlan: boolean, videoSceneCount: number, extras = 0): VideoBlocker | null {
+  if (!hasPlan) return 'no_plan';
+  if (!videoSceneCount) return 'no_video_scenes';
+  if (!view) return null;
+  if (!view.available.video) return 'no_video_path';
+  if (!view.wiroConfigured) return 'no_wiro';
+  const lines = (view.cart?.lines ?? []).filter(line => line.phase === 'video').length + extras;
+  if (!lines && !itemsOfKind(view, 'video').some(item => itemState(item) === 'empty' || itemState(item) === 'failed' || itemState(item) === 'cancelled')) return itemsOfKind(view, 'video').some(isBusy) ? 'busy' : 'nothing';
+  return null;
+}
+
+/** The first frame a clip starts from: the scene's approved still, or why it is not there yet. */
+export function firstFrameState(view: ProductionView | null, sceneId: string): { ready: boolean; n: number | null; url: string | null; reason: 'no_still' | 'not_approved' | null } {
+  const still = itemById(view, `still:${sceneId}`);
+  const shown = shownAttempt(still);
+  if (!shown?.asset) return { ready: false, n: null, url: null, reason: 'no_still' };
+  return { ready: !!still?.locked, n: shown.n, url: shown.asset.url, reason: still?.locked ? null : 'not_approved' };
 }

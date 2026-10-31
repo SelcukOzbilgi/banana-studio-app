@@ -2,7 +2,7 @@
 import { FACTORY_STEPS, type FactoryStepId, type ProjectSummary } from './project.ts';
 
 /** Steps whose screen is built. The rest show an empty state until their slice lands. */
-export const IMPLEMENTED_STEPS: ReadonlySet<FactoryStepId> = new Set<FactoryStepId>(['setup', 'plan', 'frames']);
+export const IMPLEMENTED_STEPS: ReadonlySet<FactoryStepId> = new Set<FactoryStepId>(['setup', 'plan', 'frames', 'video', 'audio']);
 
 export type StepProgress = 'done' | 'current' | 'todo';
 export interface StepView {

@@ -12,6 +12,7 @@
 // when a recorded approval lists exactly (itemId, n) at the attempt's estimate.
 
 import { createHash } from 'node:crypto';
+import { clipPrice, clipSeconds } from '../av/clips.mjs';
 
 export const PRODUCTION_VERSION = 1;
 export const PHASES = Object.freeze(['characters', 'stills', 'video', 'audio']);
@@ -76,7 +77,8 @@ export function planItems(plan) {
   }
   for (const scene of scenes) {
     const ref = safeRef(scene?.id);
-    if (ref && scene.kind === 'video') out.push({ id: `video:${ref}`, kind: 'video', ref, phase: 'video', label: ref, deps: [`still:${ref}`] });
+    // A clip covers the scene inside the model's limits; its price follows its seconds.
+    if (ref && scene.kind === 'video') out.push({ id: `video:${ref}`, kind: 'video', ref, phase: 'video', label: ref, deps: [`still:${ref}`], seconds: clipSeconds(scene.durationSec) });
   }
   if (scenes.some(scene => typeof scene?.narration === 'string' && scene.narration.trim())) out.push({ id: 'audio:narration', kind: 'audio', ref: 'narration', phase: 'audio', label: 'narration', deps: [] });
   if (plan?.audio?.musicStyle) out.push({ id: 'audio:music', kind: 'audio', ref: 'music', phase: 'audio', label: 'music', deps: [] });
@@ -88,14 +90,15 @@ export function planItems(plan) {
  * prices (null when unknown); unknown prices fall back to the design estimate and
  * are marked unverified ("≈ doğrulanmamış").
  */
-export function unitPrice(kind, prices = {}) {
+export function unitPrice(kind, prices = {}, seconds = null) {
   if (kind === 'character' || kind === 'still') {
     const known = Number.isFinite(prices.imageUsd) && prices.imageUsd > 0;
     return { usd: known ? prices.imageUsd : DESIGN_PRICES.imageUsd, verified: known };
   }
   if (kind === 'video') {
     const known = Number.isFinite(prices.videoClipUsd) && prices.videoClipUsd > 0;
-    return { usd: known ? prices.videoClipUsd : DESIGN_PRICES.videoClipUsd, verified: known };
+    const base = known ? prices.videoClipUsd : DESIGN_PRICES.videoClipUsd;
+    return { usd: Number.isFinite(seconds) && seconds > 0 ? clipPrice(base, seconds) : base, verified: known };
   }
   return { usd: null, verified: false };
 }
@@ -141,7 +144,7 @@ export function budgetView(production, capUsd) {
 
 /** Kinds without an adapter (audio today) are listed, never quoted. */
 export const UNAVAILABLE_REASON = Object.freeze({
-  audio: { code: 'no_audio_path', tr: 'Uygulamada ses üretim yolu yok (Wiro TTS bağlı değil); ses sonraki sürümde.', en: 'The app has no audio generation path yet (Wiro TTS is not wired); audio comes in a later release.' },
+  audio: { code: 'no_audio_path', tr: 'Uygulamada ses üretim yolu yok (Wiro TTS, müzik ve SFX bağlı değil); Ses adımında kendi dosyanı yükle ya da kütüphaneden seç. Ücretsiz.', en: 'The app has no audio generation path (Wiro TTS, music and SFX are not wired); upload your own file or pick one from the library in the Audio step. Free.' },
   image: { code: 'no_image_path', tr: 'Görsel üretim yolu bu oturumda yok.', en: 'The image generation path is not available in this session.' },
   video: { code: 'no_video_path', tr: 'Video üretim yolu bu oturumda yok.', en: 'The video generation path is not available in this session.' },
 });
@@ -171,9 +174,9 @@ export function buildQuote({ plan, planGeneration = null, production, prices, pa
     const need = needOf(item);
     const isExplicit = explicit.has(item.id);
     if (need === 'locked' || need === 'in_flight' || (need === 'done' && !isExplicit)) { skipped.push({ itemId: item.id, reason: need }); continue; }
-    const price = unitPrice(item.kind, prices);
+    const price = unitPrice(item.kind, prices, item.seconds ?? null);
     const state = production.items[item.id];
-    lines.push({ itemId: item.id, n: (state?.attempts?.length ?? 0) + 1, kind: item.kind, phase: item.phase, ref: item.ref, label: item.label, estimateUsd: round4(price.usd), verified: price.verified, regenerate: !!selectedAttempt(state) });
+    lines.push({ itemId: item.id, n: (state?.attempts?.length ?? 0) + 1, kind: item.kind, phase: item.phase, ref: item.ref, label: item.label, ...(item.seconds ? { seconds: item.seconds } : {}), estimateUsd: round4(price.usd), verified: price.verified, regenerate: !!selectedAttempt(state) });
   }
   let selectedLines = lines;
   let phase = null;

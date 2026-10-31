@@ -21,8 +21,12 @@ import { BlockerHint, Segmented } from './ui';
 import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
-import { phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { clipsKey, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { mixKey, soundProgress } from '../../lib/contentFactory/mix';
 import { FramesStep } from './FramesStep';
+import { VideoStep } from './VideoStep';
+import { AudioStep } from './AudioStep';
+import { useMix } from './useMix';
 import { CartDialog } from './CartDialog';
 import { useCart, useProduction } from './useProduction';
 
@@ -81,7 +85,17 @@ export default function ContentFactoryPanel() {
   const cart = useCart(projectId, language, view => { production.setView(view); void draft.refreshProject(); });
   const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd, production: railNumbers(production.view) };
   const stillProgress = phaseProgress(production.view, 'stills');
-  const railSubtitle = stillProgress.total ? { frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }) } : undefined;
+  // Sound and clip trims (free): reloaded with the plan; any change recomposes the animatic.
+  const mix = useMix(projectId, language, planState?.plan ? planState.planRevision : null);
+  const clipProgress = phaseProgress(production.view, 'video');
+  const sound = soundProgress(mix.view);
+  const railSubtitle = stillProgress.total ? {
+    frames: t(language, 'frames.railSub', { done: stillProgress.done, scenes: stillProgress.total }),
+    ...(clipProgress.total ? { video: t(language, 'video.railSub', { done: clipProgress.done, total: clipProgress.total }) }
+      : editor.plan && !editor.plan.scenes.some(scene => scene.kind === 'video') ? { video: t(language, 'video.skipped') } : {}),
+    ...(sound.total ? { audio: t(language, 'audio.railSub', { ready: sound.ready, total: sound.total }) } : {}),
+  } : undefined;
+  const previewMediaKey = `${stillsKey(production.view)}#${clipsKey(production.view)}#${mixKey(mix.view)}`;
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -271,11 +285,16 @@ export default function ContentFactoryPanel() {
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : viewing === 'frames'
                     ? <FramesStep language={language} projectId={projectId} plan={editor.plan} production={production} cart={cart} onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} />
-                    : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
+                    : viewing === 'video'
+                      ? <VideoStep language={language} projectId={projectId} plan={editor.plan} motions={planState?.format?.motionIfStill ?? []} production={production} cart={cart} mix={mix}
+                        onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} />
+                      : viewing === 'audio'
+                        ? <AudioStep language={language} plan={editor.plan} mix={mix} onGoPlan={() => setViewing('plan')} />
+                        : <EmptyStep language={language} step={viewing} hasDraft={!!draft.project} onBack={() => setViewing('setup')} />}
           </div>
         </main>
         <aside className="cf-scroll flex min-w-0 flex-col gap-4 border-t border-white/[0.07] p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
-          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={stillsKey(production.view)} clock={clock}
+          <PlanPreview language={language} projectId={projectId} planRevision={planState?.plan ? planState.planRevision : null} mediaKey={previewMediaKey} clock={clock}
             fallback={<PersistentPreview language={language} scenes={scenes} durationSec={previewDuration} clock={clock} cover={format?.cover} />} />
           <EpisodeInspector language={language} fields={draft.fields} project={draft.project} cost={railCost} />
         </aside>

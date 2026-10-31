@@ -54,7 +54,7 @@ function sceneIds(scenes) {
 /**
  * @param {any} plan episode plan (plan/schema.mjs)
  * @param {{
- *   media?: Record<string, { still?: string, video?: string } | undefined>,  // by plan scene id; absolute paths
+ *   media?: Record<string, { still?: string, video?: string, mediaStartSec?: number, playbackRate?: number } | undefined>,  // by plan scene id; absolute paths
  *   audio?: { narration?: Record<string, string>, sfx?: Record<string, string>, music?: string | null },
  *   beatLabels?: boolean,   // draft preview: show "S01 · beat" over each scene
  *   fps?: number,
@@ -134,8 +134,13 @@ export function planToTimeline(plan, { media = {}, audio = {}, beatLabels = fals
       texts.push({ id: `${BEAT_LABEL_PREFIX}${id}`, text: beat ? `${id.toUpperCase()} · ${beat}` : id.toUpperCase(), startSec, durationSec, style: 'subtitle', position: 'center', color: '#ffffff' });
     }
 
+    // A trimmed clip (av/mix.mjs clipTiming) plays from its in point at the speed that fills the scene.
+    const trim = kind === 'video' ? {
+      ...(Number.isFinite(files.mediaStartSec) && files.mediaStartSec > 0 ? { mediaStartSec: round3(files.mediaStartSec) } : {}),
+      ...(Number.isFinite(files.playbackRate) && files.playbackRate > 0 && files.playbackRate !== 1 ? { playbackRate: Math.min(10, Math.max(0.1, files.playbackRate)) } : {}),
+    } : {};
     return {
-      id, kind, src: src ?? null, startSec, durationSec, motion, transition,
+      id, kind, src: src ?? null, startSec, durationSec, motion, transition, ...trim,
       ...(caption ? { caption } : {}),
       ...(subtitle ? { subtitle } : {}),
     };

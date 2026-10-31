@@ -23,6 +23,8 @@ import { onProjectDeleted } from './projects.mjs';
 import { enhanceTopic } from './topicEnhance.mjs';
 import { composePreviewDraft } from './previewDraft.mjs';
 import { selectedStillFiles } from './generate/store.mjs';
+import { mixFileResolver, selectedClipFiles } from './av/store.mjs';
+import { createMixRoutes } from './av/routes.mjs';
 
 const PROVIDER_BY_MODEL = { 'anthropic/claude-opus-5.5': 'claude', 'gemini-3.8-flash': 'gemini' };
 const MODEL_BY_PROVIDER = { claude: PLAN_CLAUDE_MODEL, gemini: PLAN_GEMINI_MODEL };
@@ -247,7 +249,8 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     if (!project) return reject(404, 'not_found');
     if (!project.planState?.plan) return reject(409, 'no_plan');
     try {
-      const result = composePreviewDraft({ project, dataDir: preview.dataDir, runtimeScriptPath: preview.runtimeScriptPath(), previews: preview.previews, stills: selectedStillFiles(workspace, project) });
+      const result = composePreviewDraft({ project, dataDir: preview.dataDir, runtimeScriptPath: preview.runtimeScriptPath(), previews: preview.previews, stills: selectedStillFiles(workspace, project),
+        clips: selectedClipFiles(workspace, project), mix: project.mix ?? null, audioFileOf: mixFileResolver(workspace) });
       log(`[content-factory] preview status=done scenes=${result.sceneCount}`);
       // The run id is stable per project; the query only makes the player reload a recomposed draft.
       return res.status(200).json({ preview: { ...result, url: `${result.url}?v=${clock.now()}`, planRevision: project.planState.planRevision ?? null } });
@@ -263,6 +266,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     routes: {
       'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel, 'content-factory-preview': previewDraft,
       ...createStyleRoutes({ workspace, buildRunners, provider: factoryProvider, language: factoryLanguage, logUsage, log, ...styles }),
+      ...createMixRoutes({ workspace }).routes,
     },
     /** Test hook: waits for a project's current run to settle. */
     settled: projectId => runs.get(projectId)?.done ?? Promise.resolve(),
