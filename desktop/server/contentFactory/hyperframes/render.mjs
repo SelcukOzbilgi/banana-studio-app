@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FFMPEG_MISSING, locateTool } from './tools.mjs';
 
 export const HYPERFRAMES_VERSION = '0.8.221';
 /** chrome-headless-shell pinned by hyperframes 0.8.221 (CHROME_VERSION in its dist). */
@@ -136,13 +137,15 @@ const tail = (buffer, chunk) => { const next = buffer + chunk; return next.lengt
  * or on any exit when `allowFailure` is set; rejects HyperframesError with
  * code cancelled | timeout | spawn-failed | exit-code otherwise.
  */
-export function runHyperframes({ cliPath, nodePath = process.execPath, args, cwd, env, spawnImpl = spawn, killImpl = process.kill, signal, timeoutMs = RENDER_TIMEOUT_MS, killGraceMs = 5_000, onLine, allowFailure = false }) {
+export function runHyperframes({ cliPath, nodePath = process.execPath, args, cwd, env, spawnImpl = spawn, killImpl = process.kill, signal, timeoutMs = RENDER_TIMEOUT_MS, killGraceMs = 5_000, onLine, allowFailure = false, tracker }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new HyperframesError('cancelled', 'Cancelled before start.'));
     let child;
     try {
       child = spawnImpl(absolute('nodePath', nodePath), [absolute('cliPath', cliPath), ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     } catch (error) { return reject(new HyperframesError('spawn-failed', `Could not start the HyperFrames CLI: ${error.message}`)); }
+    // Optional createProcessTracker(): records this group and Chrome's own groups for orphan cleanup.
+    const tracked = tracker && child?.pid ? tracker.track(child.pid) : null;
     let stdout = ''; let stderr = ''; let settled = false; let stopReason = null; let killTimer = null;
     const lines = { stdout: '', stderr: '' };
     const feed = (stream, chunk) => {
@@ -172,7 +175,7 @@ export function runHyperframes({ cliPath, nodePath = process.execPath, args, cwd
       clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', onAbort);
       // After a stop, sweep any Chrome worker that outlived the CLI itself.
       if (stopReason) signalGroup('SIGKILL');
-      fn();
+      if (tracked) tracked.finish().catch(() => {}).finally(fn); else fn();
     };
     child.stdout?.on('data', c => feed('stdout', c));
     child.stderr?.on('data', c => feed('stderr', c));
@@ -213,7 +216,7 @@ export async function renderProject({
   projectDir, outputPath, cliPath, nodePath = process.execPath, home, browserPath, ffmpegPath, ffprobePath,
   fps = 30, quality = 'high', workers, resolution, gpu = false, width, height, strict = false,
   onProgress, onLog, signal, timeoutMs = RENDER_TIMEOUT_MS, killGraceMs = 5_000,
-  spawnImpl = spawn, killImpl = process.kill, fs: fsImpl = fs, now = Date.now,
+  spawnImpl = spawn, killImpl = process.kill, fs: fsImpl = fs, now = Date.now, tracker,
 }) {
   const dir = absolute('projectDir', projectDir);
   const output = absolute('outputPath', outputPath);
@@ -236,7 +239,7 @@ export async function renderProject({
     } else onLog?.(line.replace(ANSI, ''), stream);
   };
   try {
-    await runHyperframes({ cliPath, nodePath, args, cwd: dir, env, spawnImpl, killImpl, signal, timeoutMs, killGraceMs, onLine });
+    await runHyperframes({ cliPath, nodePath, args, cwd: dir, env, spawnImpl, killImpl, signal, timeoutMs, killGraceMs, onLine, tracker });
     let stat;
     try { stat = fsImpl.statSync(partial); } catch { stat = null; }
     if (!stat?.isFile() || stat.size === 0) throw new HyperframesError('no-output', 'The CLI finished but wrote no video.');
@@ -249,23 +252,14 @@ export async function renderProject({
 }
 
 /** `hyperframes check --json` on a project; resolves the parsed report. */
-export async function checkProject({ projectDir, cliPath, nodePath = process.execPath, home, browserPath, ffmpegPath, ffprobePath, signal, timeoutMs = CHECK_TIMEOUT_MS, spawnImpl = spawn, killImpl = process.kill }) {
+export async function checkProject({ projectDir, cliPath, nodePath = process.execPath, home, browserPath, ffmpegPath, ffprobePath, signal, timeoutMs = CHECK_TIMEOUT_MS, spawnImpl = spawn, killImpl = process.kill, tracker }) {
   const dir = absolute('projectDir', projectDir);
   const env = hyperframesEnv({ home, nodePath, browserPath, ffmpegPath, ffprobePath });
-  const { code, stdout, stderr } = await runHyperframes({ cliPath, nodePath, args: ['check', '--json', dir], cwd: dir, env, spawnImpl, killImpl, signal, timeoutMs, allowFailure: true });
+  const { code, stdout, stderr } = await runHyperframes({ cliPath, nodePath, args: ['check', '--json', dir], cwd: dir, env, spawnImpl, killImpl, signal, timeoutMs, allowFailure: true, tracker });
   const start = stdout.indexOf('{');
   let report;
   try { report = JSON.parse(stdout.slice(start)); } catch { throw new HyperframesError('bad-output', 'hyperframes check did not print a JSON report.', { exitCode: code, stderr }); }
   return { ok: report.ok === true, exitCode: code, report };
-}
-
-function findTool(fsImpl, configured, name) {
-  if (configured) return { path: configured, present: executable(fsImpl, configured), source: 'configured' };
-  for (const dir of ['/opt/homebrew/bin', '/usr/local/bin']) {
-    const candidate = path.join(dir, name);
-    if (executable(fsImpl, candidate)) return { path: candidate, present: true, source: 'system' };
-  }
-  return { path: null, present: false, source: null };
 }
 
 function cliVersion(fsImpl, cliPath) {
@@ -282,21 +276,22 @@ function cliVersion(fsImpl, cliPath) {
 export async function ensureRuntime({
   home, cliPath, nodePath = process.execPath, browserPath, ffmpegPath, ffprobePath, download = false,
   onProgress, onLog, signal, timeoutMs = ENSURE_TIMEOUT_MS, spawnImpl = spawn, killImpl = process.kill, fs: fsImpl = fs, arch = process.arch,
+  env: lookupEnv = process.env, tracker,
 }) {
   const inspect = () => {
     const cliPresent = !!cliPath && fsImpl.existsSync(cliPath);
     const version = cliPresent ? cliVersion(fsImpl, cliPath) : null;
     const chromeAt = browserPath || managedChromePath(absolute('home', home), { arch });
     const chromePresent = executable(fsImpl, chromeAt);
-    const ffmpeg = findTool(fsImpl, ffmpegPath, 'ffmpeg');
-    const ffprobe = findTool(fsImpl, ffprobePath, 'ffprobe');
+    const ffmpeg = locateTool('ffmpeg', { configured: ffmpegPath, env: lookupEnv, fs: fsImpl });
+    const ffprobe = locateTool('ffprobe', { configured: ffprobePath, env: lookupEnv, fs: fsImpl });
     const cli = { present: cliPresent, path: cliPath ?? null, version, expectedVersion: HYPERFRAMES_VERSION, versionOk: version === HYPERFRAMES_VERSION, downloadBytes: cliPresent ? 0 : RUNTIME_SIZES.cli.downloadBytes, diskBytes: RUNTIME_SIZES.cli.diskBytes };
     const chrome = { present: chromePresent, path: chromeAt, source: browserPath ? 'configured' : 'managed', version: CHROME_HEADLESS_SHELL_VERSION, downloadBytes: chromePresent ? 0 : RUNTIME_SIZES.chrome.downloadBytes, diskBytes: RUNTIME_SIZES.chrome.diskBytes };
     const missing = [!cli.present && 'cli', cli.present && !cli.versionOk && 'cli-version', !chrome.present && 'chrome', !ffmpeg.present && 'ffmpeg', !ffprobe.present && 'ffprobe'].filter(Boolean);
     return {
       ready: missing.length === 0, missing, cli, chrome,
       ffmpeg: { ...ffmpeg, hint: ffmpeg.present ? null : 'Install ffmpeg (brew install ffmpeg) or set its path; the HyperFrames CLI does not download it.' },
-      ffprobe: { ...ffprobe, hint: ffprobe.present ? null : 'ffprobe ships with ffmpeg.' },
+      ffprobe: { ...ffprobe, hint: ffprobe.present ? null : 'ffprobe ships with ffmpeg.', message: ffprobe.present ? null : FFMPEG_MISSING },
       downloadBytes: cli.downloadBytes + chrome.downloadBytes,
       downloaded: false,
     };
@@ -306,7 +301,7 @@ export async function ensureRuntime({
   if (!before.cli.present) throw new HyperframesError('runtime-missing', 'Install the HyperFrames CLI before downloading Chrome.', { missing: 'cli' });
   const env = hyperframesEnv({ home, nodePath, ffmpegPath: before.ffmpeg.path ?? undefined, ffprobePath: before.ffprobe.path ?? undefined });
   onProgress?.({ stage: 'chrome-download', pct: 0, bytes: RUNTIME_SIZES.chrome.downloadBytes });
-  await runHyperframes({ cliPath, nodePath, args: ['browser', 'ensure'], cwd: home, env, spawnImpl, killImpl, signal, timeoutMs, onLine: (line, stream) => onLog?.(line.replace(ANSI, ''), stream) });
+  await runHyperframes({ cliPath, nodePath, args: ['browser', 'ensure'], cwd: home, env, spawnImpl, killImpl, signal, timeoutMs, tracker, onLine: (line, stream) => onLog?.(line.replace(ANSI, ''), stream) });
   const after = inspect();
   if (!after.chrome.present) throw new HyperframesError('download-failed', 'Chrome download finished but the browser is not where it was expected.', { expected: after.chrome.path });
   onProgress?.({ stage: 'chrome-download', pct: 100 });

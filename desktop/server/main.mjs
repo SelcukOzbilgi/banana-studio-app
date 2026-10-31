@@ -11,6 +11,8 @@ import { createClaudeStatusHandler, createClaudeTextHandler } from './claudeText
 import { createJobLoop } from './jobLoop.mjs';
 import { createWiroCatalog } from './wiroCatalog.mjs';
 import { createContentFactoryRoutes } from './contentFactory/routes.mjs';
+import { createPreviewRegistry } from './contentFactory/hyperframes/preview.mjs';
+import { createHyperframesRuntime } from './contentFactory/hyperframes/runtime.mjs';
 import { wiroPost } from '../../api/_lib/wiro.ts';
 import { runImageJob, ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
 import openaiText from '../../api/openai-text-generate.ts';
@@ -55,6 +57,9 @@ const claude={refresh:async()=>{const state=await claudeLocator.refresh();if(sta
 routes['claude-cli-text-generate']=createClaudeTextHandler({locator:claude});
 routes['claude-cli-status']=createClaudeStatusHandler({locator:claude,saveConfigured:value=>workspace.setting('claudeCliPath',value)});
 routes['gemini-status']=async(req,res)=>{if(req.method==='GET')await claude.refresh();return geminiStatus(req,res);};
+// Content Factory: HyperFrames runtime (confirmed installs only) and composed previews; orphaned render Chrome from a crash is cleaned once.
+const hyperframes=createHyperframesRuntime({appDataDir:launch.dataDirectory});void hyperframes.cleanupOrphans().catch(()=>{});
+routes['content-factory/hyperframes-runtime']=hyperframes.route;const previews=createPreviewRegistry();
 Object.assign(routes,createContentFactoryRoutes({workspace,claudeLocator:claude,geminiHandler:geminiGenerate}).routes);
 routes['wiro-models']=createWiroCatalog({workspace,post:(path,body)=>wiroPost(path,body)});
 routes['seedance-video']=async(req,res)=>{
@@ -71,7 +76,7 @@ for(const [name,provider] of [['fal-image-generate','fal'],['fal-h3-video','fal'
  const original=routes[name];routes[name]=async(req,res)=>{if(req.method==='POST'){try{req.body=await prepareMedia(provider,req.body);}catch(error){return res.status(400).json({error:error.message});}}return original(req,res);};
 }
 const root=launch.webRoot || path.join(path.dirname(fileURLToPath(import.meta.url)),'web');
-const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,routes,onWake:wake});
+const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,routes,onWake:wake,previews});
 process.env.SUPABASE_URL=http.origin;
 process.stdout.write(JSON.stringify({event:'ready',origin:http.origin})+'\n');
 const timer=setInterval(wake,5_000);wake();

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { LOCAL_AUTH } from './context.mjs';
 
-const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4'};
+const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.woff2':'font/woff2'};
+const PREVIEW='/content-factory/preview/';
+const PREVIEW_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'";
 const equal=(a,b)=>typeof a==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
 const body=async(req,limit)=>{const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>limit)throw new Error('LIMIT');parts.push(chunk);}return Buffer.concat(parts);};
@@ -21,12 +23,13 @@ const serveFile=(req,res,file,media=false)=>{
   res.setHeader('Content-Length',Math.max(0,end-start+1));if(req.method==='HEAD')return res.end();if(!stat.size)return res.end();fs.createReadStream(file,{start,end}).on('error',()=>res.destroy()).pipe(res);
 };
 
-export async function startLocalServer({ workspace, root, bootstrap, routes={}, onWake=()=>{} }) {
+export async function startLocalServer({ workspace, root, bootstrap, routes={}, onWake=()=>{}, previews=null }) {
   if(!/^[a-f0-9]{64}$/.test(bootstrap))throw new Error('A native launch credential is required.');
   const cookieName='banana_'+bootstrap.slice(0,12);
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    // Composed HyperFrames previews get their own policy: no https:, framed only by the app itself.
+    res.setHeader('Content-Security-Policy',String(req.url).startsWith(PREVIEW)?PREVIEW_CSP:"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     res.status=function(status){this.statusCode=status;return this;};res.json=function(value){json(this,this.statusCode||200,value);return this;};
     try {
       if(req.headers.host!==new URL(workspace.origin).host)return json(res,403,{error:'Invalid local host.'});
@@ -52,6 +55,7 @@ export async function startLocalServer({ workspace, root, bootstrap, routes={}, 
       }
       const media=url.pathname.match(/^\/storage\/v1\/object\/authenticated\/media\/(.+)$/);
       if(media&&['GET','HEAD'].includes(req.method))return serveFile(req,res,workspace.mediaPath(decodeURIComponent(media[1])),true);
+      if(previews&&url.pathname.startsWith(PREVIEW)){if(!['GET','HEAD'].includes(req.method))return json(res,405,{error:'Method not allowed.'});const file=previews.resolve(url.pathname);return file?serveFile(req,res,file):json(res,404,{error:'File not found.'});}
       if(url.pathname==='/local/health'&&req.method==='GET')return json(res,200,{ready:true});
       if(url.pathname.startsWith('/api/')) {
         const route=routes[url.pathname.slice(5)];if(!route)return json(res,404,{error:'This feature is not available in local mode.'});

@@ -17,6 +17,7 @@
   "dependencies": {
     "@fal-ai/client": "1.10.1",
     "@google/genai": "1.37.0",
+    "@hyperframes/player": "0.8.221",
     "@supabase/supabase-js": "2.39.3",
     "@vercel/queue": "0.8.0",
     "jszip": "3.10.1",
