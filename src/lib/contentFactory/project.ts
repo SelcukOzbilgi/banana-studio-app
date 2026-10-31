@@ -5,6 +5,7 @@
 import { DEFAULT_FORMAT_ID, findFormat, isFormatId } from './formats.ts';
 import { BUDGET_QUICK_PICKS, isValidBudgetCap, normalizeStoredBudgetCap } from './budget.ts';
 import type { PlanState } from './planReview.ts';
+import { sameStyle, sanitizeStyle, type CustomStyle } from './styles.ts';
 
 export const PROJECT_SCHEMA_VERSION = 1;
 export const STYLE_MODES = ['preset', 'custom', 'suggest', 'reel', 'free'] as const;
@@ -35,7 +36,13 @@ export interface DraftFields {
   budgetCapUsd: number | null;
   planner: { strategy: PlanStrategy; critic: boolean };
   paymentMode: PaymentMode;
+  /** The edited style for the custom, suggest and reel modes (null = none yet). The preset and free modes ignore it. */
+  style: CustomStyle | null;
 }
+
+/** Style modes whose plan uses the draft's own `style` instead of the preset format. */
+export const STYLE_DRAFT_MODES: readonly StyleMode[] = ['custom', 'suggest', 'reel'];
+export const usesDraftStyle = (fields: Pick<DraftFields, 'styleMode' | 'style'>): boolean => STYLE_DRAFT_MODES.includes(fields.styleMode) && !!fields.style;
 
 export interface FactoryProject extends DraftFields {
   id: string;
@@ -88,10 +95,11 @@ export function defaultDraftFields(): DraftFields {
     budgetCapUsd: 10,
     planner: { strategy: 'single', critic: true },
     paymentMode: 'cart',
+    style: null,
   };
 }
 
-const PATCH_KEYS = new Set<string>(['seriesTitle', 'title', 'formatId', 'styleMode', 'topic', 'durationSec', 'budgetCapUsd', 'planner', 'paymentMode']);
+const PATCH_KEYS = new Set<string>(['seriesTitle', 'title', 'formatId', 'styleMode', 'topic', 'durationSec', 'budgetCapUsd', 'planner', 'paymentMode', 'style']);
 
 /** Validates a partial update. Unknown keys and wrong types are refused, never dropped silently. */
 export function sanitizeDraftPatch(value: unknown): PatchResult {
@@ -132,6 +140,13 @@ export function sanitizeDraftPatch(value: unknown): PatchResult {
         if (!oneOf(PAYMENT_MODES, raw)) return { ok: false, error: 'Unknown payment mode.' };
         patch.paymentMode = raw;
         break;
+      case 'style': {
+        if (raw === null) { patch.style = null; break; }
+        const style = sanitizeStyle(raw);
+        if (style.ok === false) return { ok: false, error: style.error };
+        patch.style = style.style;
+        break;
+      }
       case 'planner': {
         if (!isRecord(raw) || Object.keys(raw).some(k => k !== 'strategy' && k !== 'critic')) return { ok: false, error: 'Invalid planner settings.' };
         if (!oneOf(PLAN_STRATEGIES, raw.strategy) || typeof raw.critic !== 'boolean') return { ok: false, error: 'Invalid planner settings.' };
@@ -187,7 +202,8 @@ export function summarizeProject(project: FactoryProject): ProjectSummary {
 export function sameDraft(a: DraftFields, b: DraftFields): boolean {
   return a.seriesTitle === b.seriesTitle && a.title === b.title && a.formatId === b.formatId && a.styleMode === b.styleMode
     && a.topic === b.topic && a.durationSec === b.durationSec && a.budgetCapUsd === b.budgetCapUsd
-    && a.planner.strategy === b.planner.strategy && a.planner.critic === b.planner.critic && a.paymentMode === b.paymentMode;
+    && a.planner.strategy === b.planner.strategy && a.planner.critic === b.planner.critic && a.paymentMode === b.paymentMode
+    && sameStyle(a.style, b.style);
 }
 
 /** Only the fields that changed, so a save never rewrites what another window edited. */
@@ -197,6 +213,7 @@ export function diffDraft(saved: DraftFields, current: DraftFields): DraftPatch 
     const k = key as keyof DraftFields;
     const changed = k === 'planner'
       ? saved.planner.strategy !== current.planner.strategy || saved.planner.critic !== current.planner.critic
+      : k === 'style' ? !sameStyle(saved.style, current.style)
       : saved[k] !== current[k];
     if (changed) (patch as Record<string, unknown>)[k] = k === 'planner' ? { ...current.planner } : current[k];
   }
@@ -219,4 +236,6 @@ export const pickDraftFields = (project: DraftFields): DraftFields => ({
   seriesTitle: project.seriesTitle, title: project.title, formatId: project.formatId, styleMode: project.styleMode,
   topic: project.topic, durationSec: project.durationSec, budgetCapUsd: project.budgetCapUsd,
   planner: { ...project.planner }, paymentMode: project.paymentMode,
+  // Drafts saved before styles existed have no `style` field.
+  style: project.style ?? null,
 });

@@ -6,10 +6,11 @@
 // Slice 1 has no provider calls, keys or network here.
 import { randomUUID } from 'node:crypto';
 import {
-  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, migrateProject, sanitizeDraftPatch, summarizeProject,
+  LIMITS, PROJECT_SCHEMA_VERSION, applyDraftPatch, defaultDraftFields, migrateProject, sanitizeDraftPatch, summarizeProject, usesDraftStyle,
 } from '../../../src/lib/contentFactory/project.ts';
 import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
 import { updatePlan } from './planStore.mjs';
+import { STYLE_RPCS, styleRpc } from './styles/store.mjs';
 
 export const PROJECTS = 'content_factory_projects';
 const SETTINGS_KEY = 'contentFactorySettings';
@@ -24,6 +25,7 @@ export const CONTENT_FACTORY_RPCS = new Set([
   'list_content_factory_projects', 'get_content_factory_project', 'create_content_factory_project',
   'update_content_factory_project', 'delete_content_factory_project',
   'get_content_factory_settings', 'save_content_factory_settings', 'update_content_factory_plan',
+  ...STYLE_RPCS,
 ]);
 export const isContentFactoryRpc = name => CONTENT_FACTORY_RPCS.has(name);
 
@@ -58,7 +60,7 @@ function create(workspace, args) {
       episodeNumber = Math.max(...episodes.map(row => row.episodeNumber)) + 1;
       draft = { ...draft, seriesTitle: episodes[0].seriesTitle };
     }
-    if (!draft.seriesTitle) draft = { ...draft, seriesTitle: findFormat(draft.formatId)?.title ?? 'Content Factory' };
+    if (!draft.seriesTitle) draft = { ...draft, seriesTitle: (usesDraftStyle(draft) ? draft.style.name : findFormat(draft.formatId)?.title) ?? 'Content Factory' };
     const now = Date.now();
     const project = { ...draft, id: randomUUID(), schemaVersion: PROJECT_SCHEMA_VERSION, seriesId, episodeNumber, step: 'setup', status: 'draft', createdAt: now, updatedAt: now, revision: 1 };
     workspace.put(PROJECTS, project.id, project);
@@ -118,6 +120,8 @@ export function contentFactoryRpc(workspace, name, args = {}) {
       return workspace.setting(SETTINGS_KEY, { ...sanitizeSettings(workspace.setting(SETTINGS_KEY)), language: value.language });
     }
     case 'update_content_factory_plan': return updatePlan(workspace, args);
+    case 'list_content_factory_styles': case 'save_content_factory_style': case 'rename_content_factory_style': case 'delete_content_factory_style':
+      return styleRpc(workspace, name, args);
     default: throw failure('CF_INVALID', 'Unknown Content Factory operation.');
   }
 }

@@ -2,7 +2,9 @@ import React, { useId, useState } from 'react';
 import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
-import { DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
+import { DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, usesDraftStyle, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
+import { draftFormatCard, type CustomStyle } from '../../lib/contentFactory/styles';
+import { MyStylesMenu, ReelPanel, sourceKey, StyleEditor, SuggestPanel, presetStyle, useSavedStyles, useStyleStatus, type SavedStylesController } from './StyleModes';
 import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import { BUDGET_QUICK_PICKS, isQuickPickCap, parseBudgetCapInput } from '../../lib/contentFactory/budget';
 import { Badge, BlockerHint, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
@@ -18,22 +20,39 @@ interface SetupStepProps {
   enhance: TopicEnhanceController;
   /** Focuses the topic field (the fix for a disabled Enhance). */
   onFixTopic?: () => void;
+  /** Saved draft id (budget check of the paid reel lookup); null before the first save. */
+  projectId?: string | null;
 }
 
 /** Fork: step 1 of Content Factory (10 §2.2): the style explains itself, then
  * topic, length, budget, who writes the plan, critic and payment mode. */
-export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance, onFixTopic }: SetupStepProps) {
+export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance, onFixTopic, projectId = null }: SetupStepProps) {
   const id = useId();
   const provider = useFactoryProvider();
   const format = findFormat(fields.formatId) ?? null;
   const shownFormat = format ?? BOGAZ_DUELLOSU;
-  // A format card fixes the length; free mode uses the chosen one.
-  const durationSec = format ? format.totalSeconds : fields.durationSec;
-  const scenes = estimateSceneCount(durationSec, format);
+  const draftStyle = usesDraftStyle(fields);
+  // A preset card fixes the length; a custom style and free mode use the chosen one.
+  const fixedFormat = format && !draftStyle ? format : null;
+  const durationSec = fixedFormat ? fixedFormat.totalSeconds : fields.durationSec;
+  const scenes = estimateSceneCount(durationSec, draftFormatCard(fields, language) ?? format);
   const enhanceBlocker = fields.topic.trim() ? null : t(language, 'enhance.needsTopic');
   const topicMissing = showIssues && !fields.topic.trim();
+  const saved = useSavedStyles();
+  const { status, refresh: refreshStatus } = useStyleStatus();
+  // "Özelleştir" opens a copy of the preset when the draft has no style yet; the other modes wait for a pick.
   const setMode = (styleMode: StyleMode) => onChange(styleMode === 'free' ? { styleMode, formatId: null }
-    : { styleMode, formatId: fields.formatId ?? shownFormat.id, durationSec: (findFormat(fields.formatId) ?? shownFormat).totalSeconds as DurationSec });
+    : styleMode === 'custom' && !fields.style ? { styleMode, formatId: fields.formatId ?? shownFormat.id, style: presetStyle(language, fields.formatId), durationSec: 30 }
+      : styleMode === 'preset' ? { styleMode, formatId: fields.formatId ?? shownFormat.id, durationSec: (findFormat(fields.formatId) ?? shownFormat).totalSeconds as DurationSec }
+        : { styleMode, formatId: fields.formatId ?? shownFormat.id, ...(fields.style ? { durationSec: fields.style.totalSeconds as DurationSec } : {}) });
+  // The style's length is the episode length (both use 15/30/45/60).
+  const pickStyle = (style: CustomStyle, styleMode?: StyleMode) => onChange({ style, durationSec: style.totalSeconds as DurationSec, formatId: fields.formatId ?? shownFormat.id, ...(styleMode ? { styleMode } : {}) });
+  const setDuration = (durationSec: DurationSec) => onChange(draftStyle && fields.style
+    ? { durationSec, style: { ...fields.style, totalSeconds: durationSec, beats: durationSec === fields.style.totalSeconds ? fields.style.beats : [] } }
+    : { durationSec });
+  const focusTopic = () => { if (onFixTopic) onFixTopic(); else if (topicRef && typeof topicRef === 'object') topicRef.current?.focus(); };
+  const budgetRef = React.useRef<HTMLDivElement>(null);
+  const fixBudget = () => { budgetRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); budgetRef.current?.querySelector<HTMLElement>('[aria-checked="true"], input, button')?.focus(); };
 
   return <div className="flex flex-col gap-5">
     {/* What a style is, in one line and one equation. */}
@@ -54,12 +73,18 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
     <section aria-labelledby={`${id}-style`}>
       <h3 id={`${id}-style`} className="sr-only">{t(language, 'setup.eqStyle')}</h3>
       <Segmented label={t(language, 'setup.eqStyle')} value={fields.styleMode} onChange={setMode}
-        options={STYLE_MODES.map(mode => ({ value: mode, label: t(language, `setup.mode.${mode}` as const), badge: mode === 'custom' || mode === 'suggest' || mode === 'reel' ? t(language, 'setup.soonBadge') : undefined }))} />
+        options={STYLE_MODES.map(mode => ({ value: mode, label: t(language, `setup.mode.${mode}` as const) }))} />
       <div key={fields.styleMode} className="cf-step-in mt-2.5">
-        {fields.styleMode === 'preset' && <StyleCard language={language} format={shownFormat} onTopic={topic => onChange({ topic })} />}
-        {(fields.styleMode === 'custom' || fields.styleMode === 'suggest' || fields.styleMode === 'reel') && <div className={`${CARD_CLASS} flex items-start gap-2 p-3 text-[11.5px] leading-relaxed text-gray-400`}>
-          <Badge tone="soon">{t(language, 'setup.soonBadge')}</Badge>
-          <span>{t(language, `setup.modeSoon.${fields.styleMode}` as const)}</span>
+        {fields.styleMode === 'preset' && <StyleCard language={language} format={shownFormat} onTopic={topic => onChange({ topic })}
+          menu={<MyStylesMenu language={language} saved={saved} onPick={style => pickStyle(style, 'custom')} />} />}
+        {(fields.styleMode === 'custom' || fields.styleMode === 'suggest' || fields.styleMode === 'reel') && <div className="flex flex-col gap-3">
+          <p className="text-[11.5px] leading-relaxed text-gray-400">{t(language, `style.intro.${fields.styleMode}` as const)}</p>
+          {fields.styleMode === 'suggest' && <SuggestPanel language={language} topic={fields.topic} status={status} current={fields.style} onPick={style => pickStyle(style)} onFocusTopic={focusTopic} />}
+          {fields.styleMode === 'reel' && <ReelPanel language={language} status={status} refreshStatus={() => void refreshStatus()} paymentMode={fields.paymentMode} budgetCapUsd={fields.budgetCapUsd}
+            projectId={projectId} onPick={style => pickStyle(style)} onFixBudget={fixBudget} />}
+          <CurrentStyle language={language} style={fields.style} saved={saved} onPick={style => pickStyle(style)}
+            onChange={style => onChange({ style, durationSec: style.totalSeconds as DurationSec })}
+            onReset={fields.styleMode === 'custom' ? () => pickStyle(presetStyle(language, fields.formatId)) : undefined} />
         </div>}
         {fields.styleMode === 'free' && <div className={`${CARD_CLASS} p-3 text-[11.5px] leading-relaxed text-gray-400`}>{t(language, 'setup.modeFree')}</div>}
       </div>
@@ -108,12 +133,12 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
     <section className="grid gap-4 sm:grid-cols-2">
       <div>
         <div className={LABEL_CLASS}>{t(language, 'setup.duration')}</div>
-        <Segmented label={t(language, 'setup.duration')} value={durationSec} onChange={value => onChange({ durationSec: value })}
-          options={(format ? DURATIONS.filter(value => value === format.totalSeconds) : DURATIONS).map(value => ({ value, label: formatSeconds(language, value) }))} />
-        {format && <p className="mt-1.5 text-[10.5px] text-gray-400">{t(language, 'setup.durationFixed', { format: format.title, seconds: formatSeconds(language, format.totalSeconds) })}</p>}
+        <Segmented label={t(language, 'setup.duration')} value={durationSec} onChange={setDuration}
+          options={(fixedFormat ? DURATIONS.filter(value => value === fixedFormat.totalSeconds) : DURATIONS).map(value => ({ value, label: formatSeconds(language, value) }))} />
+        {fixedFormat && <p className="mt-1.5 text-[10.5px] text-gray-400">{t(language, 'setup.durationFixed', { format: fixedFormat.title, seconds: formatSeconds(language, fixedFormat.totalSeconds) })}</p>}
         <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.durationHint', { count: scenes })}</p>
       </div>
-      <div>
+      <div ref={budgetRef}>
         <div className={LABEL_CLASS}>{t(language, 'setup.budget')}</div>
         <BudgetCapField language={language} value={fields.budgetCapUsd} onChange={budgetCapUsd => onChange({ budgetCapUsd })} />
         <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.budgetHint')}</p>
@@ -152,8 +177,23 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
 
 const RECIPE_KEYS = { tempo: 'setup.recipe.tempo', hook: 'setup.recipe.hook', camera: 'setup.recipe.camera', captions: 'setup.recipe.captions', audio: 'setup.recipe.audio', look: 'setup.recipe.look' } as const;
 
+/** The style the custom, suggest and reel modes plan with: source, "my styles" and the editor. */
+function CurrentStyle({ language, style, saved, onPick, onChange, onReset }: {
+  language: FactoryLanguage; style: CustomStyle | null; saved: SavedStylesController; onPick: (style: CustomStyle) => void; onChange: (style: CustomStyle) => void; onReset?: () => void;
+}) {
+  return <section aria-label={t(language, 'style.current')}>
+    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2"><span className={LABEL_CLASS + ' mb-0'}>{t(language, 'style.current')}</span>{style && <Badge tone="info">{t(language, sourceKey(style.source))}</Badge>}</div>
+      <MyStylesMenu language={language} saved={saved} onPick={onPick} />
+    </div>
+    {style
+      ? <StyleEditor language={language} style={style} onChange={onChange} saved={saved} onReset={onReset} />
+      : <div className={`${CARD_CLASS} p-3 text-[11.5px] leading-relaxed text-gray-400`}>{t(language, 'style.noneYet')}</div>}
+  </section>;
+}
+
 /** The preset card: cover, tempo strip with a playhead, the recipe with locks, and topic chips. */
-function StyleCard({ language, format, onTopic }: { language: FactoryLanguage; format: FormatCard; onTopic: (topic: string) => void }) {
+function StyleCard({ language, format, onTopic, menu }: { language: FactoryLanguage; format: FormatCard; onTopic: (topic: string) => void; menu?: React.ReactNode }) {
   return <div className="flex flex-col gap-2.5">
     <div className={`${CARD_CLASS} p-3`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -164,7 +204,7 @@ function StyleCard({ language, format, onTopic }: { language: FactoryLanguage; f
             <div className="text-[10.5px] text-gray-500">{format.subtitle[language]}</div>
           </div>
         </div>
-        <span className={`${CHIP_CLASS} cursor-not-allowed border-white/10 bg-white/[0.03] text-gray-500`} title={t(language, 'setup.soonBadge')}>{t(language, 'setup.myStyles')} (0) ▾</span>
+        {menu}
       </div>
       <div className="cf-beat mt-3 flex h-[22px] gap-0.5 overflow-hidden rounded-md" style={{ '--cf-beat-duration': `${format.totalSeconds / 5}s` } as React.CSSProperties}
         role="img" aria-label={format.beats.map(beat => `${formatSeconds(language, beat.end - beat.start)}${beat.video ? ` ${t(language, 'preview.video')}` : ''}`).join(', ')}>

@@ -5,7 +5,6 @@
  * paid per video returned; one channel run is cached and serves the follow-up
  * playlist and video lookups for free. See docs/fork/STUDIO_UPGRADES.md. */
 export const APIFY_ACTOR = 'streamers~youtube-scraper';
-const RUN_URL = `https://api.apify.com/v2/acts/${APIFY_ACTOR}/run-sync-get-dataset-items`;
 /** Regular videos fetched per channel (newest first). Bounds the cost of one channel lookup. */
 export const APIFY_CHANNEL_VIDEOS = 50;
 const PRICE_CAP_PER_ITEM_USD = 0.01;
@@ -70,14 +69,25 @@ export const toYouTubeVideo = (item: ApifyVideo) => ({
 });
 
 async function runActor(token: string, input: Record<string, unknown>, maxItems: number, fetchImpl: FetchLike = fetch): Promise<ApifyVideo[]> {
+  const items = await runApifyActor<ApifyVideo>({ actor: APIFY_ACTOR, token, input, maxItems, maxChargeUsd: maxItems * PRICE_CAP_PER_ITEM_USD + 0.05, fetchImpl });
+  return items.filter(item => item && typeof item.id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(item.id));
+}
+
+/** Fork: one synchronous actor run, shared by the YouTube lookups and Content
+ * Factory's reel metadata. `maxChargeUsd` caps what Apify may bill; the token
+ * goes only in the Authorization header. Counts against the hourly item budget. */
+export async function runApifyActor<T = unknown>(options: { actor: string; token: string; input: Record<string, unknown>; maxItems: number; maxChargeUsd: number; subject?: string; fetchImpl?: FetchLike; signal?: AbortSignal }): Promise<T[]> {
+  const { actor, token, input, maxItems, maxChargeUsd, subject = 'YouTube data', fetchImpl = fetch } = options;
+  if (!/^[a-zA-Z0-9_.-]+~[a-zA-Z0-9_.-]+$/.test(actor)) throw new ApifyError('Unsupported Apify actor.', 400);
   reserveBudget(maxItems);
-  const url = new URL(RUN_URL);
+  const url = new URL(`https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items`);
   url.searchParams.set('timeout', '150'); url.searchParams.set('maxItems', String(maxItems));
-  url.searchParams.set('maxTotalChargeUsd', (maxItems * PRICE_CAP_PER_ITEM_USD + 0.05).toFixed(2));
+  url.searchParams.set('maxTotalChargeUsd', maxChargeUsd.toFixed(2));
   url.searchParams.set('clean', 'true'); url.searchParams.set('format', 'json');
+  const timeout = AbortSignal.timeout(170_000);
   let response: Response;
   try {
-    response = await fetchImpl(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(170_000),
+    response = await fetchImpl(url, { method: 'POST', redirect: 'error', signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
   } catch (error) {
     const name = (error as Error)?.name;
@@ -90,10 +100,10 @@ async function runActor(token: string, input: Record<string, unknown>, maxItems:
     const message = typeof (data as any)?.error?.message === 'string' ? (data as any).error.message.replace(/[\u0000-\u001f]+/g, ' ').slice(0, 200) : '';
     if (response.status === 401 || response.status === 403) throw new ApifyError('Apify rejected the token. Check "YouTube · Apify" in Provider keys.', 401);
     if (response.status === 402) throw new ApifyError('Apify reports insufficient credit for this lookup.', 402);
-    throw new ApifyError(`Apify could not fetch YouTube data (${response.status})${message ? `: ${message}` : ''}.`, response.status >= 500 ? 502 : 400);
+    throw new ApifyError(`Apify could not fetch ${subject} (${response.status})${message ? `: ${message}` : ''}.`, response.status >= 500 ? 502 : 400);
   }
-  if (!Array.isArray(data)) throw new ApifyError('Apify returned an unexpected YouTube result.');
-  return (data as ApifyVideo[]).filter(item => item && typeof item.id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(item.id));
+  if (!Array.isArray(data)) throw new ApifyError(`Apify returned an unexpected ${subject} result.`);
+  return data as T[];
 }
 
 const nameKey = (value: unknown) => typeof value === 'string' ? value.normalize('NFC').replace(/^@/, '').replace(/\s+/g, '').toLowerCase() : '';

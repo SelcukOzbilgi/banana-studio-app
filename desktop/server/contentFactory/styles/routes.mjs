@@ -1,0 +1,200 @@
+// Fork: Content Factory style endpoints (setup step style modes).
+//   GET  /api/content-factory-style-status    what the style modes can use: provider, ffmpeg, Apify token
+//   POST /api/content-factory-style-suggest   topic → 3 styles ({ topic, lang, confirmPaid? })
+//   POST /api/content-factory-style-reel      own video file(s) → 1 style ({ mediaUrls, lang, confirmPaid? })
+//   POST /api/content-factory-style-reel-url  reel link → metadata → 1 style; without `approvedCostUsd`
+//                                             it only answers with the quote (nothing is sent to Apify)
+// Every AI or Apify call starts from one button press in the panel. Claude
+// (subscription CLI) is free; a Gemini call needs `confirmPaid: true` (the
+// panel shows the paid label and the estimate first); Apify needs the approved
+// amount to equal the quote and to fit the episode's budget cap.
+import fs from 'node:fs';
+import { requireUser } from '../../auth.mjs';
+import { PlanError } from '../plan/errors.mjs';
+import { readProject } from '../planStore.mjs';
+import { suggestStyles, styleFromEvidence } from './ai.mjs';
+import { analyseReels, MAX_REEL_FILES, ReelError } from './reelFile.mjs';
+import { REEL_ACTORS, normalizeReelItem, parseReelUrl, reelQuote, styleFromReelMetadata } from './reelUrl.mjs';
+import { listStyles } from './store.mjs';
+import { locateTool } from '../hyperframes/tools.mjs';
+
+/** Rough Gemini price of one style call (a few thousand tokens, frames included), shown before a paid run. */
+export const GEMINI_STYLE_ESTIMATE_USD = 0.01;
+const REEL_UPLOAD_PREFIX = /(^|\/)cf_reel_[A-Za-z0-9_.-]+$/;
+
+const MESSAGES = {
+  paid_confirm: { tr: 'Gemini ücretli; önce tahmini maliyeti onayla.', en: 'Gemini is paid; approve the estimated cost first.' },
+  bad_media: { tr: 'Video dosyası bulunamadı; yeniden seç.', en: 'The video file was not found; pick it again.' },
+  bad_url: { tr: 'Desteklenen bir reel bağlantısı değil (Instagram reel, TikTok video ya da YouTube Shorts).', en: 'Not a supported reel link (Instagram reel, TikTok video or YouTube Shorts).' },
+  apify_missing: { tr: 'Apify anahtarı yok. Provider keys\'ten "YouTube · Apify" anahtarını ekle.', en: 'No Apify token. Add "YouTube · Apify" in Provider keys.' },
+  approval_mismatch: { tr: 'Onaylanan tutar güncel teklifle aynı değil; teklifi yeniden al.', en: 'The approved amount does not match the current quote; get the quote again.' },
+  over_budget: { tr: 'Bu çağrı bölümün bütçe tavanını aşar; tavanı yükselt ya da kaldır.', en: 'This call would exceed the episode budget cap; raise or remove the cap.' },
+  not_found: { tr: 'Reel bilgisi alınamadı (gizli, silinmiş ya da desteklenmeyen gönderi).', en: 'No reel metadata came back (private, deleted or unsupported post).' },
+  apify_failed: { tr: 'Apify isteği başarısız oldu.', en: 'The Apify request failed.' },
+  invalid_id: { tr: 'Geçersiz bölüm kimliği.', en: 'Invalid project id.' },
+};
+const body = (code, lang, extra = {}) => ({ error: MESSAGES[code][lang], code, messages: MESSAGES[code], ...extra });
+
+/**
+ * @param {{
+ *   workspace: any, buildRunners: (req: any) => object, provider: (workspace: any) => 'claude'|'gemini',
+ *   language: (workspace: any, requested: unknown) => 'tr'|'en', logUsage: (user: any, provider: string, prompt: string) => Promise<void>,
+ *   log?: (line: string) => void,
+ *   reel?: { analyse?: typeof analyseReels, locate?: typeof locateTool },
+ *   apify?: { token?: () => string|undefined, run?: (options: object) => Promise<object[]> },
+ * }} options
+ */
+export function createStyleRoutes({ workspace, buildRunners, provider: factoryProvider, language, logUsage, log = () => {}, reel = {}, apify = {} }) {
+  const analyse = reel.analyse ?? analyseReels;
+  const locate = reel.locate ?? locateTool;
+  const apifyToken = apify.token ?? (() => process.env.APIFY_TOKEN?.trim() || undefined);
+  // Loaded on first use: the shared client lives in api/_lib (bundled into the desktop server).
+  const runApify = apify.run ?? (async options => (await import('../../../../api/_lib/apifyYouTube.ts')).runApifyActor(options));
+
+  /** Aborts the AI call when the panel closes the request. */
+  const closable = res => {
+    const abort = new AbortController();
+    const close = () => { if (!res.writableEnded) abort.abort(); };
+    res.on?.('close', close);
+    return { signal: abort.signal, done: () => res.off?.('close', close) };
+  };
+  const failAi = (res, error, lang, what) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (error instanceof ReelError) return res.status(error.code === 'ffmpeg_missing' ? 503 : error.code === 'aborted' ? 499 : 400).json({ error: error.messages[lang], code: error.code, messages: error.messages });
+    const messages = error instanceof PlanError ? error.messages : { tr: 'Stil oluşturulamadı.', en: 'The style could not be created.' };
+    const status = error?.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long'].includes(error?.code) ? 400 : error?.code === 'provider_unavailable' ? 503 : 502;
+    if (!(error instanceof PlanError)) console.warn(`[content-factory] ${what} failed: ${error?.message ?? error}`);
+    log(`[content-factory] ${what} status=${status}`);
+    return res.status(status).json({ error: messages[lang], code: error?.code ?? 'unexpected', messages });
+  };
+  /** Gemini is billed per token: refuse unless the panel showed the estimate and the user confirmed it. */
+  const paidGate = (req, res, provider, lang) => {
+    if (provider !== 'gemini' || req.body?.confirmPaid === true) return true;
+    res.status(402).json(body('paid_confirm', lang, { estimateUsd: GEMINI_STYLE_ESTIMATE_USD }));
+    return false;
+  };
+
+  async function status(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+    if (!await requireUser(req, res)) return;
+    const provider = factoryProvider(workspace);
+    const ffmpeg = locate('ffmpeg'), ffprobe = locate('ffprobe');
+    return res.status(200).json({
+      provider, providerPaid: provider === 'gemini', geminiEstimateUsd: GEMINI_STYLE_ESTIMATE_USD,
+      ffmpeg: { present: !!(ffmpeg.present && ffprobe.present) },
+      apify: { configured: !!apifyToken() }, maxReelFiles: MAX_REEL_FILES,
+    });
+  }
+
+  async function suggest(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const lang = language(workspace, req.body?.lang);
+    const provider = factoryProvider(workspace);
+    if (!paidGate(req, res, provider, lang)) return;
+    const call = closable(res);
+    try {
+      const result = await suggestStyles({ topic: req.body?.topic, provider, lang, savedStyles: listStyles(workspace), signal: call.signal }, buildRunners(req));
+      await logUsage(user, provider, `Content Factory · style suggest: ${String(req.body?.topic ?? '').slice(0, 200)}`);
+      log(`[content-factory] style-suggest status=done provider=${provider} count=${result.styles.length}`);
+      return res.status(200).json({ result });
+    } catch (error) { return failAi(res, error, lang, 'style-suggest'); }
+    finally { call.done(); }
+  }
+
+  /** WebView media URLs of the reel uploads → absolute paths (only our own `cf_reel_` uploads). */
+  const reelFiles = urls => {
+    if (!Array.isArray(urls) || !urls.length || urls.length > MAX_REEL_FILES) return null;
+    const files = [];
+    for (const url of urls) {
+      const key = typeof url === 'string' ? workspace.mediaKey(url) : null;
+      if (!key || !REEL_UPLOAD_PREFIX.test(key)) return null;
+      let file;
+      try { file = workspace.mediaPath(key); } catch { return null; }
+      if (!fs.existsSync(file)) return null;
+      files.push({ key, file });
+    }
+    return files;
+  };
+  const dropUploads = files => { for (const { file } of files ?? []) { try { fs.rmSync(file, { force: true }); } catch { /* best effort */ } } };
+
+  async function reelFile(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const lang = language(workspace, req.body?.lang);
+    const files = reelFiles(req.body?.mediaUrls);
+    if (!files) return res.status(400).json(body('bad_media', lang));
+    const provider = factoryProvider(workspace);
+    // The uploads are only inputs: they are removed whatever happens, so no reel media stays on disk.
+    if (!paidGate(req, res, provider, lang)) { dropUploads(files); return; }
+    const call = closable(res);
+    try {
+      const measured = await analyse({ files: files.map(entry => entry.file), signal: call.signal });
+      const result = await styleFromEvidence({ ...measured, provider, lang, signal: call.signal }, buildRunners(req));
+      await logUsage(user, provider, `Content Factory · style from reel file (${files.length} file${files.length > 1 ? 's' : ''}, ${measured.images.length} frames)`);
+      log(`[content-factory] style-reel status=done provider=${provider} frames=${measured.images.length} scenes=${measured.evidence.sceneCount}`);
+      return res.status(200).json({ result: { ...result, evidence: measured.evidence } });
+    } catch (error) { return failAi(res, error, lang, 'style-reel'); }
+    finally { call.done(); dropUploads(files); }
+  }
+
+  async function reelUrl(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const lang = language(workspace, req.body?.lang);
+    const parsed = parseReelUrl(req.body?.url);
+    if (!parsed) return res.status(400).json(body('bad_url', lang));
+    const quote = reelQuote(parsed);
+    const token = apifyToken();
+    if (!token) return res.status(409).json(body('apify_missing', lang, { quote }));
+    let cap = null;
+    if (req.body?.projectId != null) {
+      let project;
+      try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json(body('invalid_id', lang)); }
+      cap = project?.budgetCapUsd ?? null;
+    }
+    const overBudget = cap !== null && quote.maxCostUsd > cap;
+    // Step 1: the quote only. Nothing is sent to Apify until the user approves this amount.
+    if (req.body?.approvedCostUsd === undefined) return res.status(200).json({ quote: { ...quote, budgetCapUsd: cap, overBudget } });
+    if (overBudget) return res.status(402).json(body('over_budget', lang, { quote }));
+    if (req.body.approvedCostUsd !== quote.maxCostUsd) return res.status(409).json(body('approval_mismatch', lang, { quote }));
+    const actor = REEL_ACTORS[parsed.platform];
+    const call = closable(res);
+    let items;
+    try {
+      items = await runApify({ actor: actor.actor, token, input: actor.input(parsed.url), maxItems: 1, maxChargeUsd: actor.maxChargeUsd, subject: 'reel metadata', signal: call.signal });
+    } catch (error) {
+      call.done();
+      if (res.writableEnded || res.destroyed) return;
+      // ApifyError messages never contain the token (it is only in a header).
+      const detail = typeof error?.message === 'string' ? error.message.slice(0, 200) : '';
+      log(`[content-factory] style-reel-url status=failed platform=${parsed.platform}`);
+      return res.status(Number.isInteger(error?.status) && error.status >= 400 ? error.status : 502).json({ ...body('apify_failed', lang), error: `${MESSAGES.apify_failed[lang]} ${detail}`.trim(), detail });
+    }
+    call.done();
+    // The run was sent: log it at the approved cap whatever came back.
+    try {
+      await workspace.client(true).from('usage_logs').insert({ user_id: user.id, action: 'enhance', model: `apify/${actor.actor.replace('~', '/')}`, prompt: `Content Factory · reel metadata: ${parsed.url}`.slice(0, 500), image_count: 0, estimated_cost: actor.maxChargeUsd });
+    } catch { /* usage logging never fails a finished call */ }
+    const meta = normalizeReelItem(parsed.platform, Array.isArray(items) ? items[0] : null);
+    if (!meta) return res.status(404).json(body('not_found', lang));
+    const style = styleFromReelMetadata(meta, { url: parsed.url, lang });
+    if (!style) return res.status(404).json(body('not_found', lang));
+    log(`[content-factory] style-reel-url status=done platform=${parsed.platform}`);
+    return res.status(200).json({ result: { style, metadata: meta, quote } });
+  }
+
+  return {
+    'content-factory-style-status': status,
+    'content-factory-style-suggest': suggest,
+    'content-factory-style-reel': reelFile,
+    'content-factory-style-reel-url': reelUrl,
+  };
+}

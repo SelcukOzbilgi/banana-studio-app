@@ -4,7 +4,7 @@ import './factory.css';
 import {
   closeContentFactory, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
 } from '../../services/contentFactoryService';
-import { findFormat } from '../../lib/contentFactory/formats';
+import { draftFormatCard } from '../../lib/contentFactory/styles';
 import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
 import { FACTORY_LANGUAGES, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
@@ -60,7 +60,8 @@ export default function ContentFactoryPanel() {
   const topicRef = useRef<HTMLTextAreaElement>(null);
   const top = useBarBottom();
 
-  const format = findFormat(draft.fields.formatId) ?? null;
+  // A customised, suggested or extracted style replaces the preset card in the preview and inspector.
+  const format = draftFormatCard(draft.fields, language);
   const projectId = draft.project?.id ?? null;
   const planState = draft.project?.planState ?? null;
   const planRun = usePlanRun(projectId, language, run => { if (run.status === 'done') void draft.refreshProject(); });
@@ -240,7 +241,7 @@ export default function ContentFactoryPanel() {
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
-                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} onFixTopic={fixTopic} />
+                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} onFixTopic={fixTopic} projectId={projectId} />
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
                     <span className={`text-[11px] ${provider === 'gemini' ? 'text-amber-300/80' : 'text-gray-500'}`}>{t(language, provider === 'gemini' ? 'setup.footerPaid' : 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
