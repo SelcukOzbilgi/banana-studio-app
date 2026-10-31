@@ -140,8 +140,8 @@ test('budget cap: over the cap needs an extra approval, at approval time and at 
   // One core serves the whole workspace; drop this episode so its queue does not hold the lane below.
   assert.equal(store.execute({ rpc: 'delete_content_factory_project', args: { p_id: id } }, false).error, null);
 
-  // Send-time check: two sheets fit a $0.15 cap by estimate, but the first one costs more than estimated.
-  const id2 = newProject({ cap: 0.15 });
+  // Send-time check: two sheets fit a $0.50 cap by estimate, but the first one costs more than estimated.
+  const id2 = newProject({ cap: 0.5 });
   const sheets = fakeAdapter();
   const c2 = core({ image: sheets.adapter }, { limits: { image: 1 } });
   const q = c2.quote(id2, { items: ['char:char_poyraz', 'char:char_lodos'] });
@@ -149,21 +149,21 @@ test('budget cap: over the cap needs an extra approval, at approval time and at 
   c2.approve(id2, { lines: quoteLines(q), totalUsd: q.totalUsd });
   await c2.tick();
   assert.equal(sheets.calls.submit.length, 1, 'one image lane');
-  sheets.finish(sheets.calls.submit[0].generationId, { usd: 0.1 });
+  sheets.finish(sheets.calls.submit[0].generationId, { usd: 0.45 });
   await c2.tick();
   assert.equal(attempts(id2, 'char:char_poyraz')[0].status, STATUS.DONE);
-  assert.equal(attempts(id2, 'char:char_poyraz')[0].actualUsd, 0.1);
+  assert.equal(attempts(id2, 'char:char_poyraz')[0].actualUsd, 0.45);
   await c2.tick();
   const lodos = attempts(id2, 'char:char_lodos')[0];
-  assert.equal(lodos.status, STATUS.PAUSED, '0.10 spent + 0.063 > 0.15');
+  assert.equal(lodos.status, STATUS.PAUSED, '0.45 spent + 0.063 > 0.50');
   assert.equal(sheets.calls.submit.length, 1, 'the paused sheet was not sent');
   assert.throws(() => c2.approveOverCap(id2, { itemIds: ['char:char_lodos'], totalUsd: 0.01 }), e => e.code === 'quote_changed');
   c2.approveOverCap(id2, { itemIds: ['char:char_lodos'], totalUsd: lodos.estimateUsd });
   await c2.tick();
   assert.equal(sheets.calls.submit[1]?.generationId, lodos.generationId, 'sent after the extra approval');
   const view = c2.view(id2);
-  assert.equal(view.budget.spentUsd, 0.1);
-  assert.equal(view.budget.capUsd, 0.15);
+  assert.equal(view.budget.spentUsd, 0.45);
+  assert.equal(view.budget.capUsd, 0.5);
 });
 
 test('idempotent retry: a sent attempt is observed, never sent again, also after a restart', async () => {

@@ -16,7 +16,7 @@ export function EpisodeInspector({ language, fields, project, cost }: { language
     [t(language, 'inspector.scenes'), `≈ ${estimateSceneCount(format?.totalSeconds ?? fields.durationSec, format)}`],
     [t(language, 'inspector.critic'), t(language, fields.planner.critic ? 'inspector.on' : 'inspector.off')],
     [t(language, 'inspector.payment'), t(language, `setup.payment.${fields.paymentMode}` as const)],
-    [t(language, 'inspector.budget'), fields.budgetCapUsd === null ? t(language, 'setup.budgetNone') : `$${fields.budgetCapUsd}`],
+    [t(language, 'inspector.budget'), fields.budgetCapUsd === null ? t(language, 'setup.budgetNone') : <span className={cost?.estimate?.overBudget ? 'text-amber-300' : undefined}>{formatUsd(language, fields.budgetCapUsd)}</span>],
   ];
   return <section className={`${CARD_CLASS} p-4`} aria-label={t(language, 'inspector.title')}>
     <div className="flex items-center justify-between gap-2">

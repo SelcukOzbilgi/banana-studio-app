@@ -1,9 +1,10 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
 import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
-import { BUDGET_CAPS, DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
-import { formatSeconds, t } from '../../lib/contentFactory/i18n';
+import { DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
+import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
+import { BUDGET_QUICK_PICKS, isQuickPickCap, parseBudgetCapInput } from '../../lib/contentFactory/budget';
 import { Badge, BlockerHint, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import { markAddedWords } from '../../lib/contentFactory/planReview';
 import { useFactoryProvider, type TopicEnhanceController } from './usePlanFlow';
@@ -114,8 +115,7 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
       </div>
       <div>
         <div className={LABEL_CLASS}>{t(language, 'setup.budget')}</div>
-        <Segmented label={t(language, 'setup.budget')} value={fields.budgetCapUsd} onChange={budgetCapUsd => onChange({ budgetCapUsd })}
-          options={BUDGET_CAPS.map(value => ({ value, label: value === null ? t(language, 'setup.budgetNone') : `$${value}` }))} />
+        <BudgetCapField language={language} value={fields.budgetCapUsd} onChange={budgetCapUsd => onChange({ budgetCapUsd })} />
         <p className="mt-1.5 text-[10.5px] text-gray-500">{t(language, 'setup.budgetHint')}</p>
       </div>
     </section>
@@ -224,5 +224,40 @@ function EnhanceSuggestion({ language, topic, enhance }: { language: FactoryLang
         ? result.risks.map(risk => <span key={risk} className={`${CHIP_CLASS} border-amber-400/30 bg-amber-500/[0.08] text-amber-200`}>{risk}</span>)
         : <span className={`${CHIP_CLASS} border-emerald-400/30 bg-emerald-500/[0.08] text-emerald-200`}>{t(language, 'enhance.noRisk')}</span>}
     </div>
+  </div>;
+}
+
+type CapChoice = number | null | 'custom';
+
+/** Budget cap: quick picks (Yok / $10 / $20) plus "Özel", a validated USD amount. */
+function BudgetCapField({ language, value, onChange }: { language: FactoryLanguage; value: number | null; onChange: (value: number | null) => void }) {
+  const id = useId();
+  const [custom, setCustom] = useState(() => !isQuickPickCap(value));
+  const [text, setText] = useState(() => (isQuickPickCap(value) || value === null ? '' : String(value)));
+  const parsed = parseBudgetCapInput(text);
+  const choice: CapChoice = custom ? 'custom' : value;
+  const pick = (next: CapChoice) => {
+    if (next === 'custom') { setCustom(true); if (!text && value !== null) setText(String(value)); return; }
+    setCustom(false); onChange(next);
+  };
+  const type = (next: string) => {
+    setText(next);
+    const result = parseBudgetCapInput(next);
+    if (result.ok) onChange(result.value);
+  };
+  const error = custom && text.trim() && parsed.ok === false ? t(language, `budget.error.${parsed.error}` as MessageKey) : null;
+  return <div>
+    <Segmented<CapChoice> label={t(language, 'setup.budget')} value={choice} onChange={pick}
+      options={[...BUDGET_QUICK_PICKS.map(cap => ({ value: cap as CapChoice, label: cap === null ? t(language, 'setup.budgetNone') : formatUsd(language, cap) })),
+        { value: 'custom' as CapChoice, label: custom && value !== null && !isQuickPickCap(value) ? `${t(language, 'setup.budgetCustom')} · ${formatUsd(language, value)}` : t(language, 'setup.budgetCustom') }]} />
+    {custom && <div className="mt-2">
+      <label htmlFor={`${id}-cap`} className="sr-only">{t(language, 'setup.budgetCustomLabel')}</label>
+      <div className={`flex w-[180px] items-center gap-1 rounded-xl border bg-black/20 px-2.5 py-1.5 ${error ? 'border-amber-400/50' : 'border-white/10 focus-within:border-violet-400/45'}`}>
+        <span className="text-[12px] text-gray-500" aria-hidden="true">$</span>
+        <input id={`${id}-cap`} inputMode="decimal" autoFocus value={text} onChange={event => type(event.target.value)} placeholder={t(language, 'setup.budgetCustomPlaceholder')}
+          aria-invalid={!!error || undefined} aria-describedby={`${id}-cap-note`} className="w-full bg-transparent text-[12.5px] tabular-nums text-white outline-none placeholder:text-gray-600" />
+      </div>
+      <p id={`${id}-cap-note`} role={error ? 'alert' : undefined} className={`mt-1 text-[10.5px] ${error ? 'text-amber-300' : 'text-gray-500'}`}>{error ?? t(language, 'setup.budgetCustomRange')}</p>
+    </div>}
   </div>;
 }

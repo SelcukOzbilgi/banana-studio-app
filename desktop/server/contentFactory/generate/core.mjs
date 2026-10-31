@@ -14,6 +14,7 @@
 //    after a restart. A retry is a new attempt and needs its own approval.
 
 import { randomUUID } from 'node:crypto';
+import { getBudgetCapUsd } from '../../../../src/lib/contentFactory/budget.ts';
 import { resolveFormat } from '../plan/formats/index.mjs';
 import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePrompt, composeSceneVideoPrompt } from '../plan/compose.mjs';
 import {
@@ -58,7 +59,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
     const plan = state?.plan ?? null;
     return {
       plan, format: resolveFormat(state?.formatId ?? plan?.formatId ?? null), planGeneration: state?.generation ?? null,
-      paymentMode: project.paymentMode === 'stepwise' ? 'stepwise' : 'cart', capUsd: project.budgetCapUsd ?? null,
+      paymentMode: project.paymentMode === 'stepwise' ? 'stepwise' : 'cart', capUsd: getBudgetCapUsd(project),
     };
   };
   const quoteOf = (project, production, request, mode) => {
@@ -165,7 +166,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       const total = round4(paused.reduce((sum, entry) => sum + entry.attempt.estimateUsd, 0));
       if (!Number.isFinite(totalUsd) || Math.abs(total - totalUsd) > 0.00005) throw new ProductionError('quote_changed', 409);
       const approval = { id: randomUUID(), at: now, mode: context(project).paymentMode, phase: null, resume: true,
-        lines: paused.map(entry => ({ itemId: entry.id, n: entry.attempt.n, estimateUsd: entry.attempt.estimateUsd })), totalUsd: total, allowOverCap: true, capUsd: project.budgetCapUsd ?? null };
+        lines: paused.map(entry => ({ itemId: entry.id, n: entry.attempt.n, estimateUsd: entry.attempt.estimateUsd })), totalUsd: total, allowOverCap: true, capUsd: getBudgetCapUsd(project) };
       production.approvals.push(approval);
       for (const entry of paused) Object.assign(entry.attempt, { status: STATUS.QUEUED, approvalId: approval.id, waitReason: null });
       return { approval };

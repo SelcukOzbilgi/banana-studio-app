@@ -3,6 +3,7 @@
  * uses the same rules, so both sides agree on what a valid draft is.
  * Pure module (erasable TypeScript only): Node imports it without a build step. */
 import { DEFAULT_FORMAT_ID, findFormat, isFormatId } from './formats.ts';
+import { BUDGET_QUICK_PICKS, isValidBudgetCap, normalizeStoredBudgetCap } from './budget.ts';
 import type { PlanState } from './planReview.ts';
 
 export const PROJECT_SCHEMA_VERSION = 1;
@@ -10,7 +11,8 @@ export const STYLE_MODES = ['preset', 'custom', 'suggest', 'reel', 'free'] as co
 export const PLAN_STRATEGIES = ['single', 'compare', 'merge'] as const;
 export const PAYMENT_MODES = ['cart', 'stepwise'] as const;
 export const DURATIONS = [15, 30, 45, 60] as const;
-export const BUDGET_CAPS = [null, 10, 20] as const;
+/** Quick picks only; any valid amount is accepted (see budget.ts). */
+export const BUDGET_CAPS = BUDGET_QUICK_PICKS;
 export const FACTORY_STEPS = ['setup', 'plan', 'frames', 'video', 'audio', 'montage', 'done'] as const;
 
 export type StyleMode = typeof STYLE_MODES[number];
@@ -123,7 +125,7 @@ export function sanitizeDraftPatch(value: unknown): PatchResult {
         patch.durationSec = raw;
         break;
       case 'budgetCapUsd':
-        if (!oneOf(BUDGET_CAPS, raw)) return { ok: false, error: 'Unsupported budget cap.' };
+        if (!isValidBudgetCap(raw)) return { ok: false, error: 'Budget cap must be none or 0.5–1000 USD with at most 2 decimals.' };
         patch.budgetCapUsd = raw;
         break;
       case 'paymentMode':
@@ -141,6 +143,12 @@ export function sanitizeDraftPatch(value: unknown): PatchResult {
   // Free mode has no format card; every other mode needs one.
   if (patch.styleMode === 'free' && patch.formatId !== undefined && patch.formatId !== null) return { ok: false, error: 'Free mode has no format.' };
   return { ok: true, patch };
+}
+
+/** A stored project in the current shape: older builds kept the cap as '10' / '20' / 'none'. */
+export function migrateProject<T extends { budgetCapUsd?: unknown }>(row: T): T & { budgetCapUsd: number | null } {
+  const budgetCapUsd = normalizeStoredBudgetCap(row.budgetCapUsd);
+  return row.budgetCapUsd === budgetCapUsd ? row as T & { budgetCapUsd: number | null } : { ...row, budgetCapUsd };
 }
 
 /** The draft after a patch, with the style mode and format kept consistent. */
