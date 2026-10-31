@@ -32,6 +32,7 @@
     "@vitejs/plugin-react": "5.1.2",
     "autoprefixer": "10.4.21",
     "esbuild": "0.25.12",
+    "hyperframes": "0.8.221",
     "postcss": "8.5.6",
     "postgres": "3.4.8",
     "tailwindcss": "3.4.17",
