@@ -23,13 +23,14 @@ const abortedError = () => runnerError('İstek iptal edildi.', 'The request was 
  * @param {{ locator: { refresh(): Promise<{ available: boolean, path?: string, error?: string }> }, run?: typeof runClaudeCli, timeoutMs?: number }} options
  */
 export function createClaudeRunner({ locator, run = runClaudeCli, timeoutMs = PLAN_CLAUDE_TIMEOUT_MS }) {
-  return async function runClaude({ system, user, schema, effort, signal }) {
+  return async function runClaude({ system, user, schema, effort, signal, images = [] }) {
     const cli = await locator.refresh();
     if (!cli.available) throw cli.error ? new Error(cli.error) : runnerError('Claude CLI bulunamadı.', 'Claude CLI was not found.');
     const output = await run({
       cliPath: cli.path,
       args: buildClaudeCliArgs({ model: PLAN_CLAUDE_MODEL, effort, system, schema }),
-      input: buildClaudeCliInput([{ text: user }]),
+      // Images (style extraction keyframes) go as inline image blocks on stdin, never as file paths.
+      input: buildClaudeCliInput([{ text: user }, ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: image.data } }))]),
       timeoutMs, signal,
     });
     return { text: output.text, usage: output.usage, durationMs: output.durationMs };
@@ -73,7 +74,7 @@ function captureResponse() {
  */
 export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL }) {
   if (typeof handler !== 'function') throw new TypeError('createGeminiRunner needs the gemini-generate handler.');
-  return async function runGemini({ system, user, schema, effort, signal }) {
+  return async function runGemini({ system, user, schema, effort, signal, images = [] }) {
     if (signal?.aborted) throw abortedError();
     const { res, done, close } = captureResponse();
     const headers = { 'content-type': 'application/json' };
@@ -83,7 +84,7 @@ export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL
       ...(request?.[LOCAL_AUTH] === true ? { [LOCAL_AUTH]: true } : {}),
       body: {
         model,
-        contents: [{ role: 'user', parts: [{ text: user }] }],
+        contents: [{ role: 'user', parts: [{ text: user }, ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: image.data } }))] }],
         config: { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: schema, thinkingConfig: { thinkingLevel: THINKING[effort] ?? 'MEDIUM' } },
       },
     };

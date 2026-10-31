@@ -14,6 +14,7 @@ const MESSAGES = {
   bad_critique: { tr: p => `${p.label} eleştiriyi beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the critique in the expected format. Try again.` },
   aborted: { tr: () => 'Plan üretimi iptal edildi.', en: () => 'Plan generation was cancelled.' },
   bad_enhance: { tr: p => `${p.label} konu önerisini beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the topic suggestion in the expected format. Try again.` },
+  bad_style: { tr: p => `${p.label} ${p.stepTr} adımında stil kartını beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the style card in the expected format during ${p.stepEn}. Try again.` },
 };
 
 export const STEP_LABELS = {
@@ -22,6 +23,8 @@ export const STEP_LABELS = {
   critic: { tr: 'eleştiri', en: 'critique' },
   revise: { tr: 'düzeltme', en: 'revision' },
   enhance: { tr: 'konu iyileştirme', en: 'topic enhance' },
+  suggest: { tr: 'stil önerisi', en: 'style suggestion' },
+  extract: { tr: 'reel\'den stil çıkarma', en: 'style extraction' },
 };
 
 export const PROVIDER_LABELS = { claude: 'Claude (abonelik)', gemini: 'Gemini 3.8 Flash' };

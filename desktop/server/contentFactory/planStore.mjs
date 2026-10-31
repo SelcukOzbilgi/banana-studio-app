@@ -4,6 +4,7 @@
 // refuse each other. No provider calls, keys or network here.
 import { PROJECT_SCHEMA_VERSION } from '../../../src/lib/contentFactory/project.ts';
 import { resolveFormat } from './plan/formats/index.mjs';
+import { buildStyleFormat, planStateFormat } from './styles/format.mjs';
 import { buildPlanSchema, estimateCost, validatePlan, validateSchema } from './plan/schema.mjs';
 
 const PROJECTS = 'content_factory_projects';
@@ -50,16 +51,17 @@ const runRecord = result => ({
  * `basedOnRevision` (the plan revision when the run started, null for none) keeps a
  * regeneration from silently replacing edits saved while it ran; undefined skips the check.
  */
-export function savePlanResult(workspace, id, result, basedOnRevision) {
+export function savePlanResult(workspace, id, result, basedOnRevision, style = null) {
   return transaction(workspace, () => {
     const current = readProject(workspace, id);
     if (!current) throw failure('CF_NOT_FOUND', 'Draft not found.');
     if (basedOnRevision !== undefined && (current.planState?.planRevision ?? null) !== basedOnRevision) throw failure('CF_CONFLICT', 'The plan changed while a new one was being written.');
-    const format = resolveFormat(result.formatId);
+    // A custom style travels with the plan: later edits and critiques validate against it.
+    const format = style ? buildStyleFormat(style) : resolveFormat(result.formatId);
     const previous = current.planState;
     const planState = {
       version: PLAN_STATE_VERSION,
-      formatId: result.formatId, lang: result.lang,
+      formatId: result.formatId, lang: result.lang, style: style ?? null,
       plan: result.plan, critique: result.critique, validation: result.validation,
       // The engine validated against the format's own video range; the review screen uses 0..N.
       reviewValidation: validatePlan(result.plan, format, { lang: result.lang, videoScenes: reviewVideoScenes(result.plan) }),
@@ -103,7 +105,7 @@ export function updatePlan(workspace, args) {
     if (!current?.planState) throw failure('CF_NOT_FOUND', 'Plan not found.');
     const state = current.planState;
     if (state.planRevision !== args.p_plan_revision) throw failure('CF_CONFLICT', 'The plan changed elsewhere.');
-    const format = resolveFormat(state.formatId);
+    const format = planStateFormat(state);
     if (!format) throw failure('CF_INVALID', 'Unknown format.');
     const { costEstimate, ...modelPart } = plan;
     const shape = validateSchema(modelPart, buildPlanSchema(format, { lang: state.lang }));

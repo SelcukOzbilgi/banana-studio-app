@@ -14,6 +14,9 @@ import { requireUser } from '../auth.mjs';
 import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
 import { PlanError, critiquePlan, generatePlan } from './plan/engine.mjs';
 import { resolveFormat } from './plan/formats/index.mjs';
+import { planStateFormat, projectFormat } from './styles/format.mjs';
+import { usesDraftStyle } from '../../../src/lib/contentFactory/project.ts';
+import { createStyleRoutes } from './styles/routes.mjs';
 import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from './plan/providers.mjs';
 import { readProject, reviewVideoScenes, saveCritique, savePlanResult, seriesCharacters } from './planStore.mjs';
 import { onProjectDeleted } from './projects.mjs';
@@ -65,9 +68,10 @@ const factoryLanguage = (workspace, requested) => LANGS.has(requested) ? request
  *   clock?: { now(): number },
  *   log?: (line: string) => void,
  *   preview?: { previews: { register(runId: string, dir: string): string }, dataDir: string, runtimeScriptPath: () => string|null },
+ *   styles?: { reel?: object, apify?: object },
  * }} options
  */
-export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHandler, runners, clock = { now: () => Date.now() }, log = line => console.info(line), preview = null }) {
+export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHandler, runners, clock = { now: () => Date.now() }, log = line => console.info(line), preview = null, styles = {} }) {
   const buildRunners = runners ?? (req => ({
     ...(claudeLocator ? { runClaude: createClaudeRunner({ locator: claudeLocator }) } : {}),
     ...(geminiHandler ? { runGemini: createGeminiRunner({ handler: geminiHandler, request: req }) } : {}),
@@ -118,7 +122,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try {
       if (run.mode === 'critique') {
         const state = project.planState;
-        const result = await critiquePlan({ format: state.formatId, plan: state.plan, provider: run.provider, lang: run.lang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
+        const result = await critiquePlan({ format: planStateFormat(state), plan: state.plan, provider: run.provider, lang: run.lang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
         if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
         try {
           const saved = saveCritique(workspace, project.id, result, state.planRevision);
@@ -129,14 +133,14 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
         }
       } else {
         const result = await generatePlan({
-          format: project.formatId, topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
+          format: projectFormat(project), topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
           series: { title: project.seriesTitle, episodeNumber: project.episodeNumber },
           characters: seriesCharacters(workspace, project), signal: run.abort.signal,
         }, { ...tracked(run, deps), clock });
         // Cancel wins over a result that arrived after it: nothing is saved.
         if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
         let saved;
-        try { saved = savePlanResult(workspace, project.id, result, project.planState?.planRevision ?? null); }
+        try { saved = savePlanResult(workspace, project.id, result, project.planState?.planRevision ?? null, usesDraftStyle(project) ? project.style : null); }
         catch (error) {
           if (error.code === 'CF_CONFLICT') { run.status = 'failed'; run.error = routeError('plan_conflict'); return; }
           throw error;
@@ -173,7 +177,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
     const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
     if (!project) return reject(404, 'not_found');
-    if (mode === 'plan' && !resolveFormat(project.formatId)) return reject(400, 'free_mode');
+    if (mode === 'plan' && !projectFormat(project)) return reject(400, 'free_mode');
     if (mode === 'critique' && !project.planState?.plan) return reject(409, 'no_plan');
     if (runs.get(project.id)?.status === 'running') return reject(409, 'running');
     if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNNING) return reject(429, 'busy');
@@ -214,7 +218,8 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     res.on?.('close', close);
     try {
       const result = await enhanceTopic({
-        topic: req.body?.topic, format: formatId ? resolveFormat(formatId) : null, provider, lang,
+        // A draft with its own style is enhanced against that style, not the preset.
+        topic: req.body?.topic, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider, lang,
         characters: project ? seriesCharacters(workspace, project) : [], signal: abort.signal,
       }, buildRunners(req));
       await logUsage(user, provider, `Content Factory · topic: ${result.originalTopic}`);
@@ -255,7 +260,10 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
   }
 
   return {
-    routes: { 'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel, 'content-factory-preview': previewDraft },
+    routes: {
+      'content-factory-enhance': enhance, 'content-factory-plan': plan, 'content-factory-plan-cancel': cancel, 'content-factory-preview': previewDraft,
+      ...createStyleRoutes({ workspace, buildRunners, provider: factoryProvider, language: factoryLanguage, logUsage, log, ...styles }),
+    },
     /** Test hook: waits for a project's current run to settle. */
     settled: projectId => runs.get(projectId)?.done ?? Promise.resolve(),
   };

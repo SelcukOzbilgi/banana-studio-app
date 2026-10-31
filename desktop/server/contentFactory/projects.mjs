@@ -10,6 +10,7 @@ import {
 } from '../../../src/lib/contentFactory/project.ts';
 import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
 import { updatePlan } from './planStore.mjs';
+import { STYLE_RPCS, styleRpc } from './styles/store.mjs';
 
 export const PROJECTS = 'content_factory_projects';
 const SETTINGS_KEY = 'contentFactorySettings';
@@ -24,6 +25,7 @@ export const CONTENT_FACTORY_RPCS = new Set([
   'list_content_factory_projects', 'get_content_factory_project', 'create_content_factory_project',
   'update_content_factory_project', 'delete_content_factory_project',
   'get_content_factory_settings', 'save_content_factory_settings', 'update_content_factory_plan',
+  ...STYLE_RPCS,
 ]);
 export const isContentFactoryRpc = name => CONTENT_FACTORY_RPCS.has(name);
 
@@ -117,6 +119,8 @@ export function contentFactoryRpc(workspace, name, args = {}) {
       return workspace.setting(SETTINGS_KEY, { ...sanitizeSettings(workspace.setting(SETTINGS_KEY)), language: value.language });
     }
     case 'update_content_factory_plan': return updatePlan(workspace, args);
+    case 'list_content_factory_styles': case 'save_content_factory_style': case 'rename_content_factory_style': case 'delete_content_factory_style':
+      return styleRpc(workspace, name, args);
     default: throw failure('CF_INVALID', 'Unknown Content Factory operation.');
   }
 }
