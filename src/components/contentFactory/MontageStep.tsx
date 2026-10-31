@@ -5,7 +5,7 @@ import type { FactoryLanguage } from '../../lib/contentFactory/formats';
 import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import {
   DURATION_LIMITS, MONTAGE_MOTIONS, MONTAGE_TRANSITIONS, TEXT_POSITIONS, TRIM_LIMITS, VOLUME_LIMITS, VOLUME_TRACKS,
-  isStillOnlyMotion, moveScene, setSceneEdit, type MontageEdits, type MontageSceneView, type MontageView, type TextPosition,
+  isStillOnlyMotion, layoutScenes, moveScene, orderedSceneIds, setSceneEdit, type MontageEdits, type MontageSceneView, type SceneEdit, type MontageView, type TextPosition,
 } from '../../lib/contentFactory/montage';
 import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import { HyperframesRuntimeCard } from './HyperframesPreview';
@@ -40,6 +40,12 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoDone 
   if (!view || !edits) return <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'montage.loading')}</p>;
 
   const sceneIds = view.scenes.map(scene => scene.sceneId);
+  // Local edits show at once; the server's answer (clamps, warnings, thumbnails) follows the debounced save.
+  const byId = new Map<string, MontageSceneView>(view.scenes.map(scene => [scene.sceneId, scene]));
+  const scenes = layoutScenes(orderedSceneIds(edits, sceneIds).map(id => {
+    const scene = byId.get(id)!, edit: SceneEdit = edits.scenes[id] ?? {};
+    return { ...scene, durationSec: edit.durationSec ?? scene.durationSec, motion: edit.motion ?? scene.motion, transition: edit.transition ?? scene.transition, trimStartSec: edit.trimStartSec ?? scene.trimStartSec, edited: scene.edited || !!edits.scenes[id] };
+  }));
   const update = (change: (current: MontageEdits) => MontageEdits) => montage.edit(change);
   const job = view.job;
   const rendering = job?.state === 'running';
@@ -84,7 +90,7 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoDone 
       <HyperframesRuntimeCard lang={language} className="mt-3 w-full" onChanged={montage.refresh} />
     </section>}
 
-    <Lanes language={language} view={view} selected={open} onSelect={setOpen} />
+    <Lanes language={language} view={{ ...view, scenes, durationSec: scenes.reduce((sum, scene) => sum + scene.durationSec, 0) }} selected={open} onSelect={setOpen} />
 
     <section className={`${CARD_CLASS} p-4`} aria-label={t(language, 'montage.scenes')}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -92,7 +98,7 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoDone 
         <span className="text-[11px] text-gray-500">{t(language, 'montage.scenesHint')}</span>
       </div>
       <ol className="mt-3 space-y-1.5">
-        {view.scenes.map((scene, index) => <React.Fragment key={scene.sceneId}><SceneRow language={language} scene={scene} index={index} count={view.scenes.length} open={open === scene.sceneId}
+        {scenes.map((scene, index) => <React.Fragment key={scene.sceneId}><SceneRow language={language} scene={scene} index={index} count={scenes.length} open={open === scene.sceneId}
           edits={edits} onToggle={() => setOpen(current => (current === scene.sceneId ? null : scene.sceneId))}
           onMove={delta => update(current => moveScene(current, sceneIds, scene.sceneId, delta))}
           onEdit={patch => update(current => setSceneEdit(current, scene.sceneId, patch))}

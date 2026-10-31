@@ -69,7 +69,8 @@ export function useMontage(projectId: string | null, language: FactoryLanguage, 
         const next = await saveMontageEdits(projectId, toSave, revisionRef.current, languageRef.current);
         if (projectRef.current !== projectId) return;
         if (pendingRef.current === toSave) pendingRef.current = null;
-        adopt(next);
+        // Keep the local edits (a text being typed keeps its trailing space); only the view and revision move on.
+        setView(next); revisionRef.current = next.revision;
         setSaveState(pendingRef.current ? 'pending' : 'saved'); setError(null);
       } catch (reason) {
         if (reason instanceof MontageRequestError && reason.code === 'conflict') { pendingRef.current = null; setNonce(n => n + 1); }
