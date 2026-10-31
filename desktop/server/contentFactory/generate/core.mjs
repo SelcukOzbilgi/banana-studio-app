@@ -18,7 +18,7 @@ import { resolveFormat } from '../plan/formats/index.mjs';
 import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePrompt, composeSceneVideoPrompt } from '../plan/compose.mjs';
 import {
   ADAPTER_OF, IN_FLIGHT, PENDING, PHASES, STATUS, TERMINAL, attemptGenerationId, authorizeAttempt, budgetView, buildQuote, checkApproval,
-  isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt,
+  isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt, unitPrice,
 } from './model.mjs';
 import { ProductionError, activeProjects, ensureEpisodeFolders, factoryUnitPrices, mutateProduction, readFactoryProject } from './store.mjs';
 
@@ -81,7 +81,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
     const remaining = ctx.plan ? quoteOf(project, production, { phases: [...PHASES] }, 'cart') : null;
     return {
       projectId: project.id, revision: production.revision, paymentMode: ctx.paymentMode, planGeneration: ctx.planGeneration,
-      available, folder: production.folder,
+      available, folder: production.folder, unitPrices: { image: unitPrice('still', prices()), video: unitPrice('video', prices()) },
       items: items.map(item => publicItem(item, production.items[item.id], ctx.planGeneration)),
       budget: { ...budget, approvedUsd: round4(budget.pendingUsd + budget.inFlightUsd), remainingUsd: remaining?.totalUsd ?? 0, remainingApprox: !!remaining?.approximate },
       cart,

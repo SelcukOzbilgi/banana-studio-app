@@ -12,7 +12,7 @@ const COMPOSE_DEBOUNCE_MS = 600;
 type DraftStatus = 'idle' | 'composing' | 'ready' | 'runtime_missing' | 'error';
 
 /** Fork: keeps a draft animatic of the saved plan composed on the server (placeholder frames, no image calls). */
-export function useDraftPreview(projectId: string | null, planRevision: number | null, language: FactoryLanguage) {
+export function useDraftPreview(projectId: string | null, planRevision: number | null, language: FactoryLanguage, mediaKey = '') {
   const [status, setStatus] = useState<DraftStatus>('idle');
   const [preview, setPreview] = useState<DraftPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +37,8 @@ export function useDraftPreview(projectId: string | null, planRevision: number |
       }
     }, COMPOSE_DEBOUNCE_MS);
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, [projectId, planRevision, attempt]);
+    // mediaKey changes when a generated still replaces a placeholder (production core).
+  }, [projectId, planRevision, attempt, mediaKey]);
 
   const retry = useCallback(() => setAttempt(n => n + 1), []);
   return { status, preview, error, retry };
@@ -52,6 +53,8 @@ interface PlanPreviewProps {
   projectId: string | null;
   /** Saved plan revision; null while there is no plan (the striped preview plays). */
   planRevision: number | null;
+  /** Changes when a scene's generated still changes; the animatic recomposes with it. */
+  mediaKey?: string;
   clock: PreviewClock;
   /** The striped placeholder preview, shown until the animatic is ready. */
   fallback: React.ReactNode;
@@ -62,8 +65,8 @@ interface PlanPreviewProps {
  * on-screen text and timings) and drives the scene strip; without a plan or
  * without the runtime it keeps the striped placeholder. The runtime card sits
  * underneath once a plan exists, so the CLI can be installed from here. */
-export function PlanPreview({ language, projectId, planRevision, clock, fallback }: PlanPreviewProps) {
-  const draft = useDraftPreview(projectId, planRevision, language);
+export function PlanPreview({ language, projectId, planRevision, mediaKey = '', clock, fallback }: PlanPreviewProps) {
+  const draft = useDraftPreview(projectId, planRevision, language, mediaKey);
   const player = useRef<SeekablePlayer | null>(null);
   const reported = useRef(0);
   const showPlayer = !!draft.preview && planRevision != null;

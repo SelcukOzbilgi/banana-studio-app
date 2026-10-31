@@ -1,0 +1,182 @@
+/** Fork: Content Factory production (generation core) — client types and pure
+ * helpers. Mirrors desktop/server/contentFactory/generate (view, cart, budget);
+ * the server owns every rule that touches money, this file only shapes what
+ * the panel shows. Pure module (erasable TypeScript only): tests import it.
+ * Documented in docs/fork/content-factory/11-uretim-cekirdegi.md. */
+
+export type ProductionKind = 'character' | 'still' | 'video' | 'audio';
+export type ProductionPhase = 'characters' | 'stills' | 'video' | 'audio';
+export type AttemptStatus = 'queued' | 'paused_budget' | 'submitting' | 'running' | 'unknown' | 'done' | 'failed' | 'cancelled';
+export type WaitReason = 'needs_locked_sheet' | 'needs_locked_still' | 'budget_cap' | 'provider_busy';
+
+export const PRODUCTION_PHASES: readonly ProductionPhase[] = ['characters', 'stills', 'video', 'audio'];
+
+export interface ProductionAsset { generationId: string; storagePath: string; mediaType: 'image' | 'video'; url: string | null }
+export interface ProductionAttempt {
+  n: number;
+  status: AttemptStatus;
+  estimateUsd: number;
+  verified: boolean;
+  actualUsd: number | null;
+  /** true: billed; false: not billed; null: unknown (check provider usage). */
+  charged: boolean | null;
+  basePrompt: string | null;
+  createdAt: number | null;
+  submittedAt: number | null;
+  finishedAt: number | null;
+  waitReason: WaitReason | null;
+  error: { code: string; message: string } | null;
+  planGeneration: number | null;
+  asset: ProductionAsset | null;
+}
+export interface ProductionItem {
+  id: string;
+  kind: ProductionKind;
+  ref: string;
+  phase: ProductionPhase;
+  label: string;
+  deps: string[];
+  locked: boolean;
+  selected: number | null;
+  /** The shown result was made for an older plan. */
+  stale: boolean;
+  attempts: ProductionAttempt[];
+}
+export interface CartLine { itemId: string; n: number; kind: ProductionKind; phase: ProductionPhase; ref: string; label: string; estimateUsd: number; verified: boolean; regenerate: boolean }
+export interface CartBudget {
+  capUsd: number | null; spentUsd: number; inFlightUsd: number; pendingUsd: number; committedUsd: number; spentApprox: boolean;
+  afterUsd: number; exceeds: boolean;
+}
+export interface CartQuote {
+  mode: 'cart' | 'stepwise';
+  phase: ProductionPhase | null;
+  lines: CartLine[];
+  totalUsd: number;
+  approximate: boolean;
+  skipped: { itemId: string; reason: string }[];
+  unavailable: { itemId: string; kind: ProductionKind; code: string; tr: string; en: string }[];
+  budget: CartBudget;
+}
+export interface ProductionBudget {
+  capUsd: number | null; spentUsd: number; inFlightUsd: number; pendingUsd: number; committedUsd: number; spentApprox: boolean;
+  /** Approved and not finished (queued + running). */
+  approvedUsd: number;
+  /** Everything the plan still needs, priced, not yet approved. */
+  remainingUsd: number;
+  remainingApprox: boolean;
+}
+export interface ProductionView {
+  projectId: string;
+  revision: number;
+  paymentMode: 'cart' | 'stepwise';
+  planGeneration: number | null;
+  available: { image: boolean; video: boolean; audio: boolean };
+  /** One new image (sheet or still) and one clip; verified = the app's saved Wiro price, otherwise the design estimate. */
+  unitPrices: { image: { usd: number; verified: boolean }; video: { usd: number; verified: boolean } };
+  folder: { seriesFolderId: string; episodeFolderId: string } | null;
+  items: ProductionItem[];
+  budget: ProductionBudget;
+  cart: CartQuote | null;
+  active: boolean;
+  wiroConfigured: boolean;
+}
+export interface ApprovalLine { itemId: string; n: number; prompt?: string }
+export interface Approval { id: string; at: number; lines: { itemId: string; n: number; estimateUsd: number }[]; totalUsd: number; allowOverCap: boolean }
+
+const IN_FLIGHT: ReadonlySet<AttemptStatus> = new Set(['submitting', 'running', 'unknown']);
+const PENDING: ReadonlySet<AttemptStatus> = new Set(['queued', 'paused_budget']);
+const round4 = (value: number) => Math.round(value * 10000) / 10000;
+
+export const latestAttempt = (item: ProductionItem | undefined | null): ProductionAttempt | null => item?.attempts.length ? item.attempts[item.attempts.length - 1] : null;
+/** The version shown and used downstream: the chosen one, else the newest finished one. */
+export function shownAttempt(item: ProductionItem | undefined | null): ProductionAttempt | null {
+  if (!item?.attempts.length) return null;
+  const chosen = item.selected != null ? item.attempts.find(a => a.n === item.selected && a.status === 'done') : undefined;
+  return chosen ?? [...item.attempts].reverse().find(a => a.status === 'done') ?? null;
+}
+export const finishedAttempts = (item: ProductionItem): ProductionAttempt[] => item.attempts.filter(a => a.status === 'done' && a.asset);
+
+/** One word for an item's state on a card. */
+export type ItemState = 'empty' | 'waiting' | 'queued' | 'running' | 'unknown' | 'paused' | 'done' | 'failed' | 'cancelled';
+export function itemState(item: ProductionItem | undefined | null): ItemState {
+  const latest = latestAttempt(item);
+  if (!latest) return 'empty';
+  if (latest.status === 'queued') return latest.waitReason && latest.waitReason !== 'provider_busy' ? 'waiting' : 'queued';
+  if (latest.status === 'paused_budget') return 'paused';
+  if (latest.status === 'unknown') return 'unknown';
+  if (IN_FLIGHT.has(latest.status)) return 'running';
+  if (latest.status === 'done') return 'done';
+  // A failed or cancelled retry keeps showing the older good version.
+  return shownAttempt(item) ? 'done' : latest.status === 'failed' ? 'failed' : 'cancelled';
+}
+export const isBusy = (item: ProductionItem | undefined | null): boolean => { const latest = latestAttempt(item); return !!latest && (IN_FLIGHT.has(latest.status) || PENDING.has(latest.status)); };
+
+export const itemsOfKind = (view: ProductionView | null, kind: ProductionKind): ProductionItem[] => (view?.items ?? []).filter(item => item.kind === kind);
+export const itemById = (view: ProductionView | null, id: string): ProductionItem | undefined => view?.items.find(item => item.id === id);
+
+/** Progress per phase for the rail and the header: finished (shown) items out of all items. */
+export function phaseProgress(view: ProductionView | null, phase: ProductionPhase): { done: number; total: number; running: number; locked: number } {
+  const items = (view?.items ?? []).filter(item => item.phase === phase);
+  return {
+    done: items.filter(item => !!shownAttempt(item)).length, total: items.length,
+    running: items.filter(item => IN_FLIGHT.has(latestAttempt(item)?.status as AttemptStatus)).length,
+    locked: items.filter(item => item.locked).length,
+  };
+}
+
+/** Lines grouped by phase with subtotals, in production order (the cart dialog). */
+export function cartGroups(lines: readonly CartLine[]): { phase: ProductionPhase; lines: CartLine[]; subtotalUsd: number; approximate: boolean }[] {
+  return PRODUCTION_PHASES.map(phase => {
+    const group = lines.filter(line => line.phase === phase);
+    return { phase, lines: group, subtotalUsd: round4(group.reduce((sum, line) => sum + line.estimateUsd, 0)), approximate: group.some(line => !line.verified) };
+  }).filter(group => group.lines.length > 0);
+}
+
+/** The cart after the user removed some lines: same budget numbers, new total. The server re-checks it on approval. */
+export function withoutLines(quote: CartQuote, removed: ReadonlySet<string>): CartQuote {
+  const lines = quote.lines.filter(line => !removed.has(line.itemId));
+  const totalUsd = round4(lines.reduce((sum, line) => sum + line.estimateUsd, 0));
+  const afterUsd = round4(quote.budget.committedUsd + quote.budget.pendingUsd + totalUsd);
+  return { ...quote, lines, totalUsd, approximate: lines.some(line => !line.verified), budget: { ...quote.budget, afterUsd, exceeds: quote.budget.capUsd != null && afterUsd > quote.budget.capUsd + 1e-6 } };
+}
+
+/** Exactly what the server needs to record an approval: the shown lines, their attempt numbers and the shown total. */
+export const approvalRequest = (quote: CartQuote, prompts: Readonly<Record<string, string>> = {}): { lines: ApprovalLine[]; totalUsd: number } => ({
+  lines: quote.lines.map(line => ({ itemId: line.itemId, n: line.n, ...(prompts[line.itemId] ? { prompt: prompts[line.itemId] } : {}) })),
+  totalUsd: quote.totalUsd,
+});
+
+/** Stacked bar shares for the cart meter: spent, running/approved, this cart; each 0..1 of the cap (or of the total without a cap). */
+export function meterShares(budget: CartBudget): { spent: number; approved: number; cart: number; scale: number } {
+  const approved = round4(budget.inFlightUsd + budget.pendingUsd);
+  const cart = round4(budget.afterUsd - budget.committedUsd - budget.pendingUsd);
+  const scale = Math.max(budget.capUsd ?? 0, budget.afterUsd, 0.0001);
+  return { spent: budget.spentUsd / scale, approved: approved / scale, cart: Math.max(0, cart) / scale, scale };
+}
+
+/** Rail "Maliyet": spent (finished), approved (queued + running), remaining estimate (not yet approved). */
+export function railNumbers(view: ProductionView | null): { spentUsd: number; approvedUsd: number; remainingUsd: number; approximate: boolean; overCap: boolean } | null {
+  if (!view) return null;
+  const { budget } = view;
+  const total = budget.spentUsd + budget.approvedUsd + budget.remainingUsd;
+  return {
+    spentUsd: budget.spentUsd, approvedUsd: budget.approvedUsd, remainingUsd: budget.remainingUsd,
+    approximate: budget.spentApprox || budget.remainingApprox,
+    overCap: budget.capUsd != null && total > budget.capUsd + 1e-6,
+  };
+}
+
+/** Changes whenever a scene's shown still changes: the animatic recomposes on it. */
+export const stillsKey = (view: ProductionView | null): string =>
+  itemsOfKind(view, 'still').map(item => `${item.ref}:${shownAttempt(item)?.asset?.generationId ?? '-'}`).join('|');
+
+/** Why the next character/still action cannot run yet, if anything blocks it (shown next to the disabled control). */
+export type FramesBlocker = 'no_plan' | 'no_wiro' | 'no_image_path' | 'busy' | 'nothing';
+export function framesBlocker(view: ProductionView | null, hasPlan: boolean): FramesBlocker | null {
+  if (!hasPlan) return 'no_plan';
+  if (!view) return null;
+  if (!view.available.image) return 'no_image_path';
+  if (!view.wiroConfigured) return 'no_wiro';
+  if (!view.cart?.lines.length) return view.items.some(isBusy) ? 'busy' : 'nothing';
+  return null;
+}
