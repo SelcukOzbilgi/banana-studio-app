@@ -145,7 +145,12 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
       if (entry.provider === 'gemini') { const usd = geminiUsageUsd(output?.usage, clock.now()); if (usd == null) run.unpricedCalls += 1; else run.usd += usd; }
       return output;
     }
-    catch (error) { entry.status = run.abort.signal.aborted ? 'cancelled' : 'failed'; if (entry.provider === 'gemini') run.unpricedCalls += 1; throw error; }
+    catch (error) {
+      entry.status = run.abort.signal.aborted ? 'cancelled' : 'failed';
+      // Stopped mid-call: Gemini may bill what it processed. A refused or failed request is not billed.
+      if (entry.provider === 'gemini' && run.abort.signal.aborted) run.unpricedCalls += 1;
+      throw error;
+    }
     finally { entry.durationMs = clock.now() - entry.startedAt; }
   }]));
 
@@ -290,10 +295,10 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
       return res.status(200).json({ result });
     } catch (error) {
       // Sent and then stopped or failed: Gemini may bill what it processed, so the usage row is written anyway (price unknown).
-      if (provider === 'gemini' && sent) {
+      if (provider === 'gemini' && sent && (error.code === 'aborted' || error.code === 'bad_enhance')) {
         const label = `Content Factory · topic (${error.code === 'aborted' ? 'stopped' : 'failed'}): ${String(req.body?.topic ?? '').slice(0, 200)}`;
         await logUsage(user, provider, label, null);
-        if (project && estimateUsd != null && error.code === 'aborted') recordSideCost(workspace, project.id, { kind: 'gemini_enhance', usd: null, estimateUsd, label, at: clock.now() });
+        if (project && estimateUsd != null) recordSideCost(workspace, project.id, { kind: 'gemini_enhance', usd: null, estimateUsd, label, at: clock.now() });
       }
       const body = planErrorBody(error);
       const status = error.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long'].includes(error.code) ? 400 : error.code === 'provider_unavailable' ? 503 : 502;
