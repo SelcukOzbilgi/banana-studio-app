@@ -9,7 +9,6 @@ const PREVIEW='/content-factory/preview/';
 // Previews run in a sandboxed frame with an opaque origin (the player's sandbox-origin), so 'self'
 // alone may not match the server there; the exact local origin is listed next to it.
 const previewCsp=origin=>`default-src 'self' ${origin}; script-src 'self' ${origin}; style-src 'self' ${origin} 'unsafe-inline'; img-src 'self' ${origin} data: blob:; media-src 'self' ${origin} data: blob:; connect-src 'self' ${origin}; font-src 'self' ${origin} data:; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self' ${origin}`;
-const APP_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const pathnameOf=(url,origin)=>{try{return new URL(url,origin).pathname;}catch{return null;}};
 const equal=(a,b)=>typeof a==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
@@ -32,10 +31,11 @@ export async function startLocalServer({ workspace, root, bootstrap, routes={}, 
   const cookieName='banana_'+bootstrap.slice(0,12);
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
-    // Composed HyperFrames previews get their own policy: no https:, framed only by the app itself.
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https:; font-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    // Fork: composed HyperFrames previews get their own policy: no https:, framed only by the app itself.
     // Chosen from the same parsed pathname the router uses, never the raw request target.
     const isPreview=Boolean(previews)&&pathnameOf(req.url,workspace.origin)?.startsWith(PREVIEW);
-    res.setHeader('Content-Security-Policy',isPreview?previewCsp(workspace.origin):APP_CSP);
+    if(isPreview)res.setHeader('Content-Security-Policy',previewCsp(workspace.origin));
     res.status=function(status){this.statusCode=status;return this;};res.json=function(value){json(this,this.statusCode||200,value);return this;};
     try {
       if(req.headers.host!==new URL(workspace.origin).host)return json(res,403,{error:'Invalid local host.'});

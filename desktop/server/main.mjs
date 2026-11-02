@@ -85,7 +85,8 @@ const root=launch.webRoot || path.join(path.dirname(fileURLToPath(import.meta.ur
 const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,routes,onWake:wake,previews});
 process.env.SUPABASE_URL=http.origin;
 process.stdout.write(JSON.stringify({event:'ready',origin:http.origin})+'\n');
-const timer=setInterval(wake,5_000);wake();factory.core.start();
+const timer=setInterval(wake,5_000);wake();
+factory.core.start();
 io.on('line',line=>{try{const message=JSON.parse(line);if(message.action==='keys')updateKeys(message.keys);if(message.action==='shutdown')void shutdown();}catch{ /* Do not log configuration or credentials. */ }});
 const shutdown=async()=>{if(closing)return;closing=true;jobs.close();clearInterval(timer);await http.close();workspace.close();process.exit(0);};
 io.on('close',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());process.on('SIGINT',()=>void shutdown());

@@ -161,8 +161,8 @@ test('process tracker records CLI and Chrome groups and startup cleanup kills on
     const stateFile = path.join(marker, 'state', 'render-pids.json');
     let procs = [
       { pid: 100, ppid: 50, pgid: 100, command: `/runtime/node ${marker}/node_modules/hyperframes/bin/hyperframes.mjs render` },
-      { pid: 101, ppid: 100, pgid: 101, command: `${marker}/home/.cache/hyperframes/chrome/chrome-headless-shell --headless` },
-      { pid: 102, ppid: 101, pgid: 101, command: `${marker}/home/.cache/hyperframes/chrome/chrome-headless-shell --type=renderer` },
+      { pid: 101, ppid: 100, pgid: 101, command: `${marker}/home/user/.cache/hyperframes/chrome/chrome-headless-shell --headless` },
+      { pid: 102, ppid: 101, pgid: 101, command: `${marker}/home/user/.cache/hyperframes/chrome/chrome-headless-shell --type=renderer` },
       { pid: 103, ppid: 100, pgid: 103, command: '/usr/bin/some-helper' },
       { pid: 200, ppid: 1, pgid: 200, command: '/Applications/Safari.app/Contents/MacOS/Safari' },
     ];

@@ -4,7 +4,7 @@ Tarih: 2026-10-30. Bu belge yalnız tasarım içeriyor; hiçbir üretim (ücretl
 
 İşaretler: **[K]** = kaynakta yazıyor (URL aşağıda), **[Ç]** = çıkarım, tasarım kararı ya da deneyim kuralı.
 
-Amaç: Higgsfield Content Factory'nin mantığını yerelde yeniden kurmak (bkz. `01-higgsfield-arastirma.md`, `02-rea-analizi.md`). Akış şu: trend reel → format kartı → konu → sahne planı → üretim → montaj. Hiçbir videoyu, karakteri ya da IP'yi kopyalamıyoruz. İki dövüşçü özgün; mekân gerçek ve tanınır: **İstanbul Boğazı**.
+Amaç: Higgsfield Content Factory'nin mantığını yerelde yeniden kurmak (bkz. `01-higgsfield-arastirma.md`, `02-rea-analizi.md`, yalnız yerel kopya). Akış şu: trend reel → format kartı → konu → sahne planı → üretim → montaj. Hiçbir videoyu, karakteri ya da IP'yi kopyalamıyoruz. İki dövüşçü özgün; mekân gerçek ve tanınır: **İstanbul Boğazı**.
 
 ---
 

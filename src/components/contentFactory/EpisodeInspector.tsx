@@ -29,12 +29,16 @@ export function EpisodeInspector({ language, fields, project, cost }: { language
     </dl>
     <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
       <span className="text-[12px] text-gray-500">{t(language, 'inspector.model')}</span>
-      <EnhanceModelBadge slot="contentFactory" />
+      <EnhanceModelBadge slot="contentFactory" lang={language} />
     </div>
     <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2.5 py-2 text-[10.5px] text-gray-500">
       <CircleDollarSign size={13} className="shrink-0 text-gray-600" aria-hidden="true" />
       <span className="min-w-0">
-        {cost?.estimate && <span className={`mr-1 font-semibold tabular-nums ${cost.estimate.overBudget ? 'text-amber-300' : 'text-gray-300'}`}>{cost.estimate.approximate ? '≈ ' : ''}{formatUsd(language, cost.estimate.totalUsd)}</span>}
+        {/* Once production exists the number is what the note says: spent (actual) + approved + remaining (estimate), as on the rail. */}
+        {cost?.production
+          ? <span className={`mr-1 font-semibold tabular-nums ${cost.production.overCap ? 'text-amber-300' : 'text-gray-300'}`}>{cost.production.approximate || cost.production.remainingUsd > 0 ? '≈ ' : ''}{formatUsd(language, cost.production.spentUsd + cost.production.approvedUsd + cost.production.remainingUsd)}
+            <span className="ml-1 font-normal text-gray-500">({t(language, 'inspector.spentOf', { spent: formatUsd(language, cost.production.spentUsd) })})</span></span>
+          : cost?.estimate && <span className={`mr-1 font-semibold tabular-nums ${cost.estimate.overBudget ? 'text-amber-300' : 'text-gray-300'}`}>{cost.estimate.approximate ? '≈ ' : ''}{formatUsd(language, cost.estimate.totalUsd)}</span>}
         {costNoteKeys(cost).map(key => <span key={key} className={`block ${key === 'cost.geminiExtra' ? 'text-amber-300/70' : ''}`}>{t(language, key)}</span>)}
       </span>
     </div>

@@ -28,18 +28,21 @@ export function canChooseOption(reason: string | null, isSaving: boolean, disabl
 export const ariaDisabled = (disabled: boolean): true | undefined => disabled || undefined;
 
 /** Messages announced by the menu's polite live region, in display order. */
-export function badgeStatusMessages(state: { isSaving: boolean; saveError?: string | null; loadError?: string | null; availability: BadgeAvailability }): string[] {
+export function badgeStatusMessages(state: { isSaving: boolean; saveError?: string | null; loadError?: string | null; availability: BadgeAvailability }, lang: 'tr' | 'en' = 'tr'): string[] {
   const { isSaving, saveError, loadError, availability } = state;
+  const en = lang === 'en';
   return [
-    isSaving ? 'Kaydediliyor…' : null,
+    isSaving ? (en ? 'Saving…' : 'Kaydediliyor…') : null,
     saveError ?? null,
     loadError ?? null,
-    availability.status === 'loading' ? 'Sağlayıcı durumu kontrol ediliyor…' : null,
-    availability.status === 'error' ? `Sağlayıcı durumu okunamadı: ${availability.message} Yine de seçebilirsin; Enhance göndermeden önce yeniden kontrol eder.` : null,
+    availability.status === 'loading' ? (en ? 'Checking the providers…' : 'Sağlayıcı durumu kontrol ediliyor…') : null,
+    availability.status === 'error' ? (en
+      ? `The provider status could not be read: ${availability.message} You can still choose; Enhance checks again before sending.`
+      : `Sağlayıcı durumu okunamadı: ${availability.message} Yine de seçebilirsin; Enhance göndermeden önce yeniden kontrol eder.`) : null,
   ].filter((message): message is string => !!message);
 }
 
 /** Accessible name of the trigger; a warning is spoken, not only shown as a dot. */
-export function badgeTriggerLabel(title: string, option: Pick<EnhanceModelOption, 'label' | 'detail'>, warning: string | null | undefined): string {
-  return `${title}: ${option.label} · ${option.detail}${warning ? ` (${warning})` : ''}. Değiştirmek için aç.`;
+export function badgeTriggerLabel(title: string, option: Pick<EnhanceModelOption, 'label' | 'detail'>, warning: string | null | undefined, lang: 'tr' | 'en' = 'tr'): string {
+  return `${title}: ${option.label} · ${option.detail}${warning ? ` (${warning})` : ''}. ${lang === 'en' ? 'Open to change.' : 'Değiştirmek için aç.'}`;
 }

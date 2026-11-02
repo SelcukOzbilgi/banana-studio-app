@@ -1,6 +1,6 @@
 import { modelRoutes } from '../../src/lib/providers.ts';
 import { sanitizeStyleLock } from '../../src/lib/styleLock/styleLock.ts';
-import { isEnhanceModelSlot, isEnhanceTextModel, sanitizeEnhanceTextModels } from '../../src/lib/prompts/enhanceModel.ts';
+import { CONTENT_FACTORY_MODEL_KEY, isEnhanceModelSlot, isEnhanceTextModel, readEnhanceTextModels } from '../../src/lib/prompts/enhanceModel.ts';
 import { contentFactoryRpc, isContentFactoryRpc } from './contentFactory/projects.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
@@ -129,10 +129,11 @@ export class LocalWorkspace {
       this.setting('folderStyleLocks',saved);return saved[id]??null;
     }
     // Fork: Enhance text model per place (composer, gallery editor); the WebView storage does not survive a restart.
-    if(name==='get_enhance_text_models')return sanitizeEnhanceTextModels(this.setting('enhanceTextModels'));
+    if(name==='get_enhance_text_models')return readEnhanceTextModels(this.setting('enhanceTextModels'),this.setting(CONTENT_FACTORY_MODEL_KEY));
     if(name==='save_enhance_text_model'){
       if(!isEnhanceModelSlot(args.p_slot)||!isEnhanceTextModel(args.p_model))throw new Error('Unsupported Enhance model choice.');
-      const saved={...sanitizeEnhanceTextModels(this.setting('enhanceTextModels')),[args.p_slot]:args.p_model};this.setting('enhanceTextModels',saved);return saved;
+      const saved={...readEnhanceTextModels(this.setting('enhanceTextModels'),this.setting(CONTENT_FACTORY_MODEL_KEY)),[args.p_slot]:args.p_model};this.setting('enhanceTextModels',saved);
+      if(args.p_slot==='contentFactory')this.setting(CONTENT_FACTORY_MODEL_KEY,args.p_model);return saved;
     }
     // Fork: Content Factory drafts and panel settings (desktop/server/contentFactory).
     if(isContentFactoryRpc(name))return contentFactoryRpc(this,name,args);

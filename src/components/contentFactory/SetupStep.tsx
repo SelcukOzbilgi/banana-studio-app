@@ -121,7 +121,7 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
               <Sparkles size={12} />{t(language, 'setup.enhance')}<kbd className="rounded border border-white/10 border-b-2 px-1 font-mono text-[10.5px] text-gray-400">⌘⇧E</kbd>
             </button>}
           {enhance.status !== 'running' && <BlockerHint text={enhanceBlocker} onFix={onFixTopic} />}
-          <EnhanceModelBadge slot="contentFactory" />
+          <EnhanceModelBadge slot="contentFactory" lang={language} />
           {enhance.undoTopic !== null && <button type="button" onClick={enhance.undo} className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10.5px] text-gray-300 hover:bg-white/[0.05]"><Undo2 size={11} />{t(language, 'enhance.undo')}</button>}
           <span className="ml-auto text-[10px] tabular-nums text-gray-600">{t(language, 'setup.chars', { count: fields.topic.length, max: LIMITS.topic })}</span>
         </div>
@@ -152,7 +152,7 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white"><Wand2 size={14} className="text-violet-300" />{t(language, 'setup.planner')}{provider === 'gemini' ? <Badge tone="warn">{t(language, 'setup.plannerPaid')}</Badge> : <Badge tone="free">{t(language, 'setup.plannerFree')}</Badge>}</div>
           <p className="mt-1 max-w-[52ch] text-[11px] leading-snug text-gray-500">{t(language, 'setup.plannerHint')}</p>
         </div>
-        <EnhanceModelBadge slot="contentFactory" />
+        <EnhanceModelBadge slot="contentFactory" lang={language} />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
         {/* Compare / merge planning is not built yet: one plan is written, and the panel says so instead of offering a switch that does nothing. */}

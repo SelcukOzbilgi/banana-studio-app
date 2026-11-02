@@ -130,7 +130,7 @@ export function MontageStep({ language, montage, onGoPlan, onGoFrames, onGoAudio
           </label>;
         })}
         {view.cues.length > 0 && <details className="text-[10.5px] text-gray-500"><summary className="cursor-pointer">{t(language, 'montage.cues')} · {view.cues.length}</summary>
-          <ul className="mt-1 space-y-0.5">{view.cues.map((cue, i) => <li key={i} className="tabular-nums">{formatSeconds(language, cue.startSec)} · {cue.kind} · {cue.name}</li>)}</ul>
+          <ul className="mt-1 space-y-0.5">{view.cues.map((cue, i) => <li key={i} className="tabular-nums">{formatSeconds(language, cue.startSec)} · {t(language, `montage.cue.${cue.kind}` as MessageKey)} · {cue.name}</li>)}</ul>
         </details>}
       </section>
     </div>
@@ -246,7 +246,7 @@ function SceneRow({ language, scene, index, count, open, edits, onToggle, onMove
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-gray-100">
             <span className="tabular-nums text-gray-500">{index + 1}.</span>{scene.sceneId}
-            <Badge tone={scene.kind === 'video' ? 'video' : 'still'}>{scene.kind === 'video' ? 'video' : t(language, scene.wantsVideo ? 'montage.clipMissing' : 'montage.still')}</Badge>
+            <Badge tone={scene.kind === 'video' ? 'video' : 'still'}>{scene.kind === 'video' ? t(language, 'montage.video') : t(language, scene.wantsVideo ? 'montage.clipMissing' : 'montage.still')}</Badge>
             {!scene.hasMedia && <Badge tone="warn">{t(language, 'montage.placeholder')}</Badge>}
             {scene.edited && <Badge tone="info">{t(language, 'montage.edited')}</Badge>}
           </span>
@@ -259,14 +259,14 @@ function SceneRow({ language, scene, index, count, open, edits, onToggle, onMove
       </label>
       <label className="flex items-center gap-1 text-[11px] text-gray-500"><span className="sr-only">{t(language, 'montage.motion')}</span>
         <select className={SELECT_CLASS} value={scene.motion} title={scene.kind === 'video' ? t(language, 'montage.motionClip') : t(language, 'montage.motion')} onChange={event => onEdit({ motion: event.target.value as MontageSceneView['motion'] })}>
-          {motions.map(motion => <option key={motion} value={motion}>{motion}</option>)}
+          {motions.map(motion => <option key={motion} value={motion}>{t(language, `montage.motion.${motion}` as MessageKey)}</option>)}
         </select>
       </label>
       {index === 0
         ? <span className="text-[10.5px] text-gray-600">{t(language, 'montage.firstTransition')}</span>
         : <label className="flex items-center gap-1 text-[11px] text-gray-500"><span className="sr-only">{t(language, 'montage.transition')}</span>
           <select className={SELECT_CLASS} value={scene.transition} title={t(language, 'montage.transition')} onChange={event => onEdit({ transition: event.target.value as MontageSceneView['transition'] })}>
-            {MONTAGE_TRANSITIONS.map(transition => <option key={transition} value={transition}>{transition}</option>)}
+            {MONTAGE_TRANSITIONS.map(transition => <option key={transition} value={transition}>{t(language, `montage.transition.${transition}` as MessageKey)}</option>)}
           </select>
         </label>}
     </div>

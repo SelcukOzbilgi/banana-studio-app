@@ -19,6 +19,11 @@ export const ENHANCE_MODEL_OPTIONS: readonly EnhanceModelOption[] = [
   { model: 'gemini-3.8-flash', provider: 'gemini', label: 'Gemini 3.8 Flash', detail: 'AI Studio anahtarı', logo: 'brand-logos/gemini.png' },
 ];
 export const DEFAULT_ENHANCE_MODEL: TextModelId = 'anthropic/claude-opus-5.5';
+/** Badge text language: the app is Turkish; the Content Factory panel can switch to English. */
+export type BadgeLanguage = 'tr' | 'en';
+const DETAIL_EN: Record<string, string> = { 'claude-cli': 'subscription', gemini: 'AI Studio key' };
+/** The option's short "how it is paid" note in the badge language. */
+export const enhanceOptionDetail = (option: EnhanceModelOption, lang: BadgeLanguage = 'tr'): string => (lang === 'en' ? DETAIL_EN[option.provider] ?? option.detail : option.detail);
 
 /** Places with their own Enhance button; each one remembers its own choice. */
 /** `contentFactory` covers the Content Factory text jobs (topic and scene Enhance, plan, critic). */
@@ -38,11 +43,23 @@ export const sanitizeEnhanceTextModels = (value: unknown): EnhanceTextModels => 
   return Object.fromEntries(ENHANCE_MODEL_SLOTS.map(slot => [slot, isEnhanceTextModel(source[slot]) ? source[slot] : DEFAULT_ENHANCE_MODEL])) as EnhanceTextModels;
 };
 
+/**
+ * The Content Factory choice is also kept under its own settings key: a build
+ * without that slot (same workspace.sqlite) rewrites `enhanceTextModels` with
+ * only its own slots, which would silently drop it.
+ */
+export const CONTENT_FACTORY_MODEL_KEY = 'contentFactoryTextModel';
+export const readEnhanceTextModels = (stored: unknown, factoryModel: unknown): EnhanceTextModels => {
+  const models = sanitizeEnhanceTextModels(stored);
+  return isEnhanceTextModel(factoryModel) ? { ...models, contentFactory: factoryModel } : models;
+};
+
 /** Why an option cannot be used right now, or null when it can.
  * Unknown availability (status check failed) never blocks a choice: the request
  * itself checks the route again before anything is submitted. */
-export function enhanceModelUnavailableReason(option: EnhanceModelOption, available: ProviderAvailability | null): string | null {
+export function enhanceModelUnavailableReason(option: EnhanceModelOption, available: ProviderAvailability | null, lang: BadgeLanguage = 'tr'): string | null {
   if (!available || available[option.provider]) return null;
+  if (lang === 'en') return option.provider === 'claude-cli' ? 'Claude CLI not found' : 'No Gemini key';
   return option.provider === 'claude-cli' ? 'Claude CLI bulunamadı' : 'Gemini anahtarı yok';
 }
 

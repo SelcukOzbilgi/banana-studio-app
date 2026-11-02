@@ -55,3 +55,6 @@ supabase/.temp/
 *.cer
 *.crt
 *.provisionprofile
+
+# Fork: third-party client analysis stays local (not for the public fork)
+docs/fork/content-factory/02-rea-analizi.md

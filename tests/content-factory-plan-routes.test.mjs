@@ -404,3 +404,11 @@ test('topic Enhance helpers trim, dedupe and reject malformed answers', async ()
   const fenced = await enhanceTopic({ topic: 'x', provider: 'claude', lang: 'tr' }, { runClaude: async () => ({ text: '```json\n' + JSON.stringify(topicAnswer()) + '\n```' }) });
   assert.equal(fenced.hookOptions[1], 'Boğaz kimin?');
 });
+
+test('the Content Factory model survives a build without that slot rewriting the shared Enhance setting', () => {
+  ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
+  // An older build (composer and gallery slots only) saves its own choice over the shared object.
+  store.setting('enhanceTextModels', { composer: 'gemini-3.8-flash', galleryEditor: 'anthropic/claude-opus-5.5' });
+  assert.equal(factoryProvider(store), 'gemini');
+  assert.equal(ok('get_enhance_text_models').contentFactory, 'gemini-3.8-flash');
+});

@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { requireUser } from '../auth.mjs';
-import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
+import { CONTENT_FACTORY_MODEL_KEY, readEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
 import { PlanError, critiquePlan, generatePlan, planCallSizes } from './plan/engine.mjs';
 import { episodeMoney, estimateGeminiUsd, geminiUsageUsd, overCap, recordSideCost } from './generate/sideCosts.mjs';
 import { resolveFormat } from './plan/formats/index.mjs';
@@ -82,7 +82,7 @@ const planErrorBody = error => error instanceof PlanError
   : routeError('unexpected');
 
 /** Which provider the contentFactory badge slot points at (default Claude). */
-export const factoryProvider = workspace => PROVIDER_BY_MODEL[sanitizeEnhanceTextModels(workspace.setting('enhanceTextModels')).contentFactory] ?? 'claude';
+export const factoryProvider = workspace => PROVIDER_BY_MODEL[readEnhanceTextModels(workspace.setting('enhanceTextModels'), workspace.setting(CONTENT_FACTORY_MODEL_KEY)).contentFactory] ?? 'claude';
 const factoryLanguage = (workspace, requested) => LANGS.has(requested) ? requested : LANGS.has(workspace.setting('contentFactorySettings')?.language) ? workspace.setting('contentFactorySettings').language : 'tr';
 
 /**

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import type { ProviderAvailability } from '../lib/providers';
 import { getProviderAvailability } from '../services/providerRouting';
-import { ENHANCE_MODEL_OPTIONS, enhanceModelUnavailableReason, getEnhanceModelOption, type EnhanceModelSlot } from '../lib/prompts/enhanceModel';
+import { ENHANCE_MODEL_OPTIONS, enhanceModelUnavailableReason, enhanceOptionDetail, getEnhanceModelOption, type BadgeLanguage, type EnhanceModelSlot } from '../lib/prompts/enhanceModel';
 import { loadEnhanceTextModels, selectEnhanceTextModel, useEnhanceModelState } from '../services/enhanceModelService';
 import { ariaDisabled, badgeStatusMessages, badgeTriggerLabel, canChooseOption, initialMenuIndex, nextMenuIndex } from './enhanceModelBadgeState';
 
@@ -11,17 +11,22 @@ import { ariaDisabled, badgeStatusMessages, badgeTriggerLabel, canChooseOption, 
 const PROVIDER_ROUTES_EVENT = 'banana-provider-routes-changed';
 // Public assets are served from the app root, like /favicon.png and /youtube-preview/.
 const logoSrc = (path: string): string => `/${path}`;
-const SLOT_LABELS: Record<EnhanceModelSlot, string> = { composer: 'Enhance modeli', galleryEditor: 'Düzenleme Enhance modeli', contentFactory: 'Content Factory metin modeli' };
+const SLOT_LABELS: Record<BadgeLanguage, Record<EnhanceModelSlot, string>> = {
+  tr: { composer: 'Enhance modeli', galleryEditor: 'Düzenleme Enhance modeli', contentFactory: 'Content Factory metin modeli' },
+  en: { composer: 'Enhance model', galleryEditor: 'Edit Enhance model', contentFactory: 'Content Factory text model' },
+};
 type AvailabilityState = { status: 'loading' } | { status: 'ready'; available: ProviderAvailability } | { status: 'error'; message: string };
 
 interface EnhanceModelBadgeProps {
   /** Which Enhance button this badge belongs to; each place keeps its own choice. */
   slot: EnhanceModelSlot;
   disabled?: boolean;
+  /** Text language (the Content Factory panel passes its own; the rest of the app is Turkish). */
+  lang?: BadgeLanguage;
 }
 
 /** Fork: picks the text model for one Enhance button. */
-export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeProps) {
+export function EnhanceModelBadge({ slot, disabled = false, lang = 'tr' }: EnhanceModelBadgeProps) {
   const enhanceState = useEnhanceModelState();
   const [availability, setAvailability] = useState<AvailabilityState>({ status: 'loading' });
   const [isOpen, setIsOpen] = useState(false);
@@ -34,7 +39,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
   const statusId = `${menuId}-status`;
   const selected = getEnhanceModelOption(enhanceState.models[slot]);
   const saveError = enhanceState.saveErrors[slot];
-  const title = SLOT_LABELS[slot];
+  const title = SLOT_LABELS[lang][slot];
 
   const mounted = useRef(true);
   const revision = useRef(0);
@@ -42,9 +47,9 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
     const version = ++revision.current;
     let next: AvailabilityState;
     try { next = { status: 'ready', available: await getProviderAvailability() }; }
-    catch (error) { next = { status: 'error', message: error instanceof Error && error.message ? error.message : 'Bilinmeyen hata.' }; }
+    catch (error) { next = { status: 'error', message: error instanceof Error && error.message ? error.message : lang === 'en' ? 'Unknown error.' : 'Bilinmeyen hata.' }; }
     if (mounted.current && version === revision.current) setAvailability(next);
-  }, []);
+  }, [lang]);
   useEffect(() => {
     mounted.current = true;
     const run = () => { void refresh(); };
@@ -60,7 +65,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
 
   // A failed status check never locks the options; the request re-checks its route.
   const reasonFor = (index: number): string | null => availability.status !== 'ready' ? null
-    : enhanceModelUnavailableReason(ENHANCE_MODEL_OPTIONS[index], availability.available);
+    : enhanceModelUnavailableReason(ENHANCE_MODEL_OPTIONS[index], availability.available, lang);
   const enabledIndexes = ENHANCE_MODEL_OPTIONS.flatMap((_, index) => reasonFor(index) ? [] : [index]);
   const selectedReason = reasonFor(ENHANCE_MODEL_OPTIONS.indexOf(selected));
 
@@ -129,9 +134,9 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
   };
 
   // Status lives outside role="menu": a menu may only hold its items.
-  const statusMessages = badgeStatusMessages({ isSaving, saveError, loadError: enhanceState.loadError, availability });
+  const statusMessages = badgeStatusMessages({ isSaving, saveError, loadError: enhanceState.loadError, availability }, lang);
   const warning = selectedReason || saveError || enhanceState.loadError;
-  const triggerLabel = badgeTriggerLabel(title, selected, warning);
+  const triggerLabel = badgeTriggerLabel(title, { label: selected.label, detail: enhanceOptionDetail(selected, lang) }, warning, lang);
   return (
     <>
       <button
@@ -187,7 +192,7 @@ export function EnhanceModelBadge({ slot, disabled = false }: EnhanceModelBadgeP
                   >
                     <img src={logoSrc(option.logo)} alt="" aria-hidden="true" width={18} height={18} className={`h-[18px] w-[18px] shrink-0 object-contain ${reason ? 'opacity-40 grayscale' : ''}`} draggable={false} />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{option.label} <span className="text-gray-500">· {option.detail}</span></span>
+                      <span className="truncate">{option.label} <span className="text-gray-500">· {enhanceOptionDetail(option, lang)}</span></span>
                       {reason && <span id={reasonId} className="truncate text-[10px] text-amber-300/80">{reason}</span>}
                     </span>
                     {checked && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-violet-400" />}
