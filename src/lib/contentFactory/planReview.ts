@@ -111,7 +111,7 @@ export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled';
 export interface PlanRunError { code: string; tr: string; en: string }
 export interface PlanRunView {
   runId: string;
-  mode: 'plan' | 'critique';
+  mode: 'plan' | 'critique' | 'revise';
   status: RunStatus;
   stage: string | null;
   provider: 'claude' | 'gemini';
@@ -276,7 +276,7 @@ export interface StageView { id: StageId; state: StageState; durationMs: number 
 /** The progress rows: draft and critic always shown (critic only when on);
  * repair and revise appear only when the engine ran them. */
 export function progressStages(run: Pick<PlanRunView, 'mode' | 'status' | 'stage' | 'critic' | 'steps'>): StageView[] {
-  const ids: StageId[] = run.mode === 'critique' ? ['critic'] : ['plan', ...(run.steps.some(s => s.step === 'repair') ? ['repair' as const] : []), ...(run.critic ? ['critic' as const] : []), ...(run.steps.some(s => s.step === 'revise') ? ['revise' as const] : [])];
+  const ids: StageId[] = run.mode === 'critique' ? ['critic'] : run.mode === 'revise' ? ['revise', ...(run.critic ? ['critic' as const] : [])] : ['plan', ...(run.steps.some(s => s.step === 'repair') ? ['repair' as const] : []), ...(run.critic ? ['critic' as const] : []), ...(run.steps.some(s => s.step === 'revise') ? ['revise' as const] : [])];
   return ids.map(id => {
     const step = [...run.steps].reverse().find(s => s.step === id);
     let state: StageState = 'todo';

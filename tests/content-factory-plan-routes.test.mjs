@@ -466,3 +466,93 @@ test('the Content Factory model survives a build without that slot rewriting the
   assert.equal(factoryProvider(store), 'gemini');
   assert.equal(ok('get_enhance_text_models').contentFactory, 'gemini-3.8-flash');
 });
+
+test('revise mode: the note revises the saved plan and is stored as a new generation', async () => {
+  const api = setup();
+  const project = newProject({ planner: { strategy: 'single', critic: false } });
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const before = ok('get_content_factory_project', { p_id: project.id }).planState;
+
+  const revised = validPlan(); revised.scenes[2].narration = 'Poyraz kazanır.';
+  const api2 = setup({ claude: fakeRunner({ revise: revised }) });
+  const started = await call(api2['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: '  3. sahnede Poyraz kazansın  ' });
+  assert.equal(started.statusCode, 202);
+  assert.equal(started.body.run.mode, 'revise');
+  await api2.settled(project.id);
+  assert.deepEqual(api2.claude.calls.map(c => c.step), ['revise'], 'critic off on the project: one call');
+  assert.match(api2.claude.calls[0].user, /<request>\n3\. sahnede Poyraz kazansın\n<\/request>/);
+  const polled = await call(api2['content-factory-plan'], 'GET', undefined, { projectId: project.id });
+  assert.equal(polled.body.run.status, 'done');
+  const saved = ok('get_content_factory_project', { p_id: project.id }).planState;
+  assert.equal(saved.plan.scenes[2].narration, 'Poyraz kazanır.');
+  assert.equal(saved.generation, before.generation + 1, 'later steps see a changed plan, as after a rewrite');
+  assert.equal(saved.planRevision, before.planRevision + 1);
+  assert.ok(usageRows().some(row => row.prompt.startsWith('Content Factory · revise:')));
+
+  // Critic on: revise, then the critic reviews the revised plan.
+  const withCritic = newProject();
+  await call(api['content-factory-plan'], 'POST', { projectId: withCritic.id });
+  await api.settled(withCritic.id);
+  const api3 = setup();
+  await call(api3['content-factory-plan'], 'POST', { projectId: withCritic.id, mode: 'revise', instruction: 'Kapanış daha sert olsun.' });
+  await api3.settled(withCritic.id);
+  assert.deepEqual(api3.claude.calls.map(c => c.step), ['revise', 'critic']);
+});
+
+test('revise mode: bad notes and missing plans are rejected; an invalid revision keeps the old plan', async () => {
+  const api = setup();
+  const empty = newProject();
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: empty.id, mode: 'revise', instruction: 'x' })).statusCode, 409, 'no plan yet');
+  const project = newProject({ planner: { strategy: 'single', critic: false } });
+  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  await api.settled(project.id);
+  const blank = await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: '   ', lang: 'en' });
+  assert.equal(blank.statusCode, 400);
+  assert.equal(blank.body.code, 'empty_instruction');
+  assert.match(blank.body.error, /What should change/);
+  const long = await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'a'.repeat(1001) });
+  assert.equal(long.statusCode, 400);
+  assert.equal(long.body.code, 'instruction_too_long');
+  assert.equal(api.claude.calls.length, 1, 'only the first plan call ran');
+
+  const before = ok('get_content_factory_project', { p_id: project.id }).planState;
+  const broken = validPlan(); broken.scenes[0].durationSec = 9;
+  const api2 = setup({ claude: fakeRunner({ revise: broken }) });
+  await call(api2['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'Bozuk olsun.' });
+  await api2.settled(project.id);
+  const polled = await call(api2['content-factory-plan'], 'GET', undefined, { projectId: project.id });
+  assert.equal(polled.body.run.status, 'failed');
+  assert.equal(polled.body.run.error.code, 'revise_invalid');
+  const after = ok('get_content_factory_project', { p_id: project.id }).planState;
+  assert.equal(after.planRevision, before.planRevision, 'nothing was saved');
+  assert.deepEqual(after.plan, before.plan);
+});
+
+test('revise mode on Gemini is quoted, confirmed and capped like other plan runs', async () => {
+  const project = newProject({ planner: { strategy: 'single', critic: false }, budgetCapUsd: 5 });
+  await (async () => { const api = setup(); await call(api['content-factory-plan'], 'POST', { projectId: project.id }); await api.settled(project.id); })();
+  ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
+  const at = Date.UTC(2026, 9, 31);
+  const api = setup({ clock: { now: () => at } });
+  const quoted = await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'Daha hızlı.' });
+  assert.equal(quoted.statusCode, 402);
+  assert.equal(quoted.body.code, 'paid_confirm');
+  assert.ok(quoted.body.estimateUsd > 0);
+  assert.equal(api.gemini.calls.length, 0);
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'Daha hızlı.', confirmUsd: quoted.body.estimateUsd })).statusCode, 202);
+  await api.settled(project.id);
+  assert.deepEqual(api.gemini.calls.map(c => c.step), ['revise']);
+  const saved = ok('get_content_factory_project', { p_id: project.id });
+  assert.deepEqual(saved.production.sideCosts.map(e => e.kind), ['gemini_plan'], 'counted on the episode');
+
+  // The episode's earlier paid calls already used the cap: the revision is refused before any call.
+  const record = store.get('content_factory_projects', project.id);
+  store.put('content_factory_projects', project.id, { ...record, budgetCapUsd: 0.5, production: { ...record.production, sideCosts: [{ kind: 'apify_reel', usd: 0.5, approx: false, at: 1, label: 'x' }] } });
+  const q = await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'x' });
+  assert.equal(q.body.quote.overBudget, true);
+  const over = await call(api['content-factory-plan'], 'POST', { projectId: project.id, mode: 'revise', instruction: 'x', confirmUsd: q.body.estimateUsd });
+  assert.equal(over.statusCode, 402);
+  assert.equal(api.gemini.calls.length, 1, 'no call after the refusal');
+  assert.equal(over.body.code, 'over_budget');
+});

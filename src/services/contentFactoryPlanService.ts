@@ -48,8 +48,9 @@ export const enhanceFactoryTopic = (input: { topic: string; formatId: string | n
   send<{ result: TopicEnhanceResult }>('/api/content-factory-enhance', { method: 'POST', body: input, signal }).then(data => data.result);
 
 /** A paid (Gemini) run answers 402 `paid_confirm` with `estimateUsd` until it is sent again with `confirmUsd` equal to it. */
-export const startFactoryPlan = (projectId: string, lang: FactoryLanguage, mode: 'plan' | 'critique' = 'plan', confirmUsd?: number) =>
-  send<{ run: PlanRunView }>('/api/content-factory-plan', { method: 'POST', body: { projectId, lang, mode, ...(confirmUsd !== undefined ? { confirmUsd } : {}) } }).then(data => data.run);
+/** `revise` applies the user's "Ne değişsin?" note (`instruction`, ≤ 1000 chars) to the saved plan. */
+export const startFactoryPlan = (projectId: string, lang: FactoryLanguage, mode: 'plan' | 'critique' | 'revise' = 'plan', confirmUsd?: number, instruction?: string) =>
+  send<{ run: PlanRunView }>('/api/content-factory-plan', { method: 'POST', body: { projectId, lang, mode, ...(confirmUsd !== undefined ? { confirmUsd } : {}), ...(instruction !== undefined ? { instruction } : {}) } }).then(data => data.run);
 
 export const getFactoryPlanRun = (projectId: string, signal?: AbortSignal) =>
   send<{ run: PlanRunView | null }>(`/api/content-factory-plan?projectId=${encodeURIComponent(projectId)}`, { method: 'GET', signal }).then(data => data.run);

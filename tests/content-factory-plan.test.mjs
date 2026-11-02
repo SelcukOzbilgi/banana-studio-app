@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import format from '../desktop/server/contentFactory/plan/formats/bogaz-duellosu.mjs';
 import { resolveFormat } from '../desktop/server/contentFactory/plan/formats/index.mjs';
 import { buildCritiqueSchema, buildPlanSchema, estimateCost, normalizePlan, validatePlan, validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
-import { buildCriticPrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from '../desktop/server/contentFactory/plan/prompts.mjs';
-import { PlanError, STEP_EFFORT, critiquePlan, generatePlan, normalizeUsage, parseModelJson } from '../desktop/server/contentFactory/plan/engine.mjs';
+import { buildCriticPrompt, buildInstructionRevisePrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from '../desktop/server/contentFactory/plan/prompts.mjs';
+import { INSTRUCTION_MAX_CHARS, PlanError, STEP_EFFORT, critiquePlan, generatePlan, normalizeUsage, parseModelJson, planCallSizes, reviseWithInstruction } from '../desktop/server/contentFactory/plan/engine.mjs';
 import { requireUser } from '../desktop/server/auth.mjs';
 import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { createClaudeRunner, createGeminiRunner } from '../desktop/server/contentFactory/plan/providers.mjs';
@@ -518,6 +518,71 @@ test('critiquePlan: provider choice, invalid plans and malformed critiques', asy
   await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: validPlan() }, { runClaude: fake([{ verdict: 'maybe' }]) }),
     err => err.code === 'bad_critique' && /beklenen biçimde döndürmedi/.test(err.message));
   await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: validPlan(), provider: 'x' }, {}), err => err.code === 'unknown_provider');
+});
+
+// ---------------------------------------------------------------------------
+// "Ne değişsin?": revision of an existing plan with the user's note
+
+test('reviseWithInstruction: one revise call with the note and the current plan, ids kept, critic only when on', async () => {
+  const current = { ...validPlan(), costEstimate: estimateCost(validPlan(), format) };
+  const answer = validPlan(); answer.scenes[2].narration = 'Poyraz kazanır.';
+  const runClaude = fake([answer]);
+  const result = await reviseWithInstruction({ format: 'bogaz-duellosu', plan: current, instruction: '  3. sahnede Poyraz kazansın  ', critic: false }, { runClaude, clock: clock() });
+  assert.deepEqual(runClaude.calls.map(c => `${c.step}:${c.effort}`), [`revise:${STEP_EFFORT.revise}`]);
+  assert.equal(runClaude.calls[0].schema.title, 'ContentFactoryEpisodePlan');
+  assert.match(runClaude.calls[0].user, /<request>\n3\. sahnede Poyraz kazansın\n<\/request>/, 'the trimmed note is sent');
+  assert.match(runClaude.calls[0].user, /"id": "s12"/, 'the current plan is sent');
+  assert.doesNotMatch(runClaude.calls[0].user, /costEstimate/);
+  assert.doesNotMatch(runClaude.calls[0].user, /<topic>/, 'no fresh draft from the topic');
+  assert.equal(result.plan.scenes[2].narration, 'Poyraz kazanır.');
+  assert.deepEqual(result.plan.scenes.map(s => s.id), current.scenes.map(s => s.id));
+  assert.ok(result.plan.costEstimate, 'cost estimate is recomputed');
+  assert.equal(result.critique, null);
+  assert.equal(result.validation.ok, true);
+  assert.equal(result.instruction, '3. sahnede Poyraz kazansın');
+
+  const withCritic = fake([validPlan(), approve]);
+  const reviewed = await reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'Kapanış daha sert olsun.' }, { runClaude: withCritic, clock: clock() });
+  assert.deepEqual(withCritic.calls.map(c => c.step), ['revise', 'critic']);
+  assert.equal(reviewed.critique.verdict, 'approve');
+  assert.equal(reviewed.critique.revised, false);
+  assert.equal(reviewed.usage.calls, 2);
+
+  const budget = fake([validPlan()]);
+  const capped = await reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'x', maxProviderCalls: 1 }, { runClaude: budget, clock: clock() });
+  assert.deepEqual(budget.calls.map(c => c.step), ['revise'], 'the call budget skips the critic');
+  assert.equal(capped.steps.at(-1).status, 'skipped');
+});
+
+test('reviseWithInstruction: locked cast stays, invalid or unparseable revisions throw, notes are checked first', async () => {
+  const locked = { ...validPlan().characters[0], lockedLook: 'Series look for POYRAZ.' };
+  const drift = validPlan(); drift.characters[0].lockedLook = 'Something else.';
+  const runClaude = fake([drift]);
+  const result = await reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'Daha hızlı.', characters: [locked], critic: false }, { runClaude, clock: clock() });
+  assert.equal(result.plan.characters[0].lockedLook, 'Series look for POYRAZ.');
+  assert.match(runClaude.calls[0].user, /Locked cast/);
+
+  const broken = validPlan(); broken.scenes[0].durationSec = 9;
+  await assert.rejects(reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'x', critic: false }, { runClaude: fake([broken]), clock: clock() }),
+    err => err.code === 'revise_invalid' && /önceki plan korundu/.test(err.message) && err.details.length > 0);
+  await assert.rejects(reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'x', critic: false }, { runClaude: fake(['not json']), clock: clock() }),
+    err => err.code === 'bad_json');
+  const never = fake([]);
+  await assert.rejects(reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: '   ' }, { runClaude: never }), err => err.code === 'empty_instruction');
+  await assert.rejects(reviseWithInstruction({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'a'.repeat(INSTRUCTION_MAX_CHARS + 1), lang: 'en' }, { runClaude: never }),
+    err => err.code === 'instruction_too_long' && /too long/.test(err.message));
+  assert.equal(never.calls.length, 0, 'no call is spent on a bad note');
+});
+
+test('buildInstructionRevisePrompt and planCallSizes.revise', () => {
+  const rules = format.rules;
+  const prompt = buildInstructionRevisePrompt({ format, rules, lang: 'en', plan: validPlan(), instruction: 'Make the ending harsher.' });
+  assert.match(prompt.system, /user's request/);
+  assert.match(prompt.system, /English/);
+  assert.match(prompt.user, /## Requested change\n<request>\nMake the ending harsher\.\n<\/request>/);
+  const sizes = planCallSizes({ format: 'bogaz-duellosu', plan: validPlan(), instruction: 'x'.repeat(5000) });
+  const short = planCallSizes({ format: 'bogaz-duellosu', plan: validPlan(), instruction: '' });
+  assert.equal(sizes.revise - short.revise, INSTRUCTION_MAX_CHARS, 'the quoted note is capped like the request');
 });
 
 // ---------------------------------------------------------------------------

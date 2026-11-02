@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, Save, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Loader2, Save, X } from 'lucide-react';
 import './factory.css';
 import {
   closeContentFactory, getFactoryUiState, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
@@ -7,6 +7,7 @@ import {
 import { draftFormatCard } from '../../lib/contentFactory/styles';
 import { STYLE_DRAFT_MODES, episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
+import { readStripCollapsed, writeStripCollapsed } from '../../lib/contentFactory/sceneStrip';
 import { FACTORY_LANGUAGES, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import { budgetOverage, getBudgetCapUsd } from '../../lib/contentFactory/budget';
 import { FOREIGN_TARGET_SELECTOR, TEXT_TARGET_SELECTOR, factoryKeyAction, type KeyZone } from '../../lib/contentFactory/shortcutScope';
@@ -124,6 +125,9 @@ export default function ContentFactoryPanel() {
   // A format card fixes the length; free mode previews the chosen one.
   const previewDuration = editor.plan ? editor.plan.durationSec : format ? format.totalSeconds : draft.fields.durationSec;
   const scenes = editor.plan ? planPreviewScenes(editor.plan) : previewScenes(format, previewDuration);
+  // The scene strip can fold to a thin bar; the choice is remembered across sessions.
+  const [stripCollapsed, setStripCollapsed] = useState(readStripCollapsed);
+  const toggleStrip = useCallback(() => setStripCollapsed(current => { writeStripCollapsed(!current); return !current; }), []);
   const clock = usePreviewClock(previewDuration);
 
   // "Planı oluştur": needs a topic (and, outside free mode, a format); an unsaved draft is saved first.
@@ -163,6 +167,15 @@ export default function ContentFactoryPanel() {
     setViewing('plan');
     await planRun.start(project.id, 'plan');
   }, [createBlocker, draft, planRun, planState, production.view, language, editor]);
+  /** "Ne değişsin?": the saved plan is revised by the note and stored as a new plan (later steps see it changed, as after a rewrite). */
+  const revisePlan = useCallback(async (instruction: string): Promise<boolean> => {
+    if (!projectId || running || !planState || !instruction.trim()) return false;
+    const approvedJobs = (production.view?.items ?? []).filter(isBusy).length;
+    if (!window.confirm(approvedJobs ? `${t(language, 'plan.regenerateBusy', { count: approvedJobs })}\n\n${t(language, 'plan.revise.confirm')}` : t(language, 'plan.revise.confirm'))) return false;
+    setPlanEditError(null);
+    if (!await editor.flush()) { setPlanEditError(t(language, 'plan.saveFirst')); return false; }
+    return planRun.start(projectId, 'revise', instruction.trim());
+  }, [projectId, running, planState, production.view, language, editor, planRun]);
   const runCritic = useCallback(() => {
     if (!projectId || running) return;
     void (async () => {
@@ -336,7 +349,7 @@ export default function ContentFactoryPanel() {
                   ? <PlanStep language={language} state={planState} plan={editor.plan} onEdit={editor.edit} saveState={editor.saveState}
                     onReloadPlan={() => void draft.refreshProject().then(latest => { if (latest?.planState) editor.adopt(latest.planState); })}
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
-                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
+                    onCreatePlan={() => void createPlan()} onRunCritic={runCritic} onRevisePlan={revisePlan} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
                     budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
                   : viewing === 'frames'
@@ -373,9 +386,18 @@ export default function ContentFactoryPanel() {
       </div>
     </div>
 
-    <footer className="flex h-[76px] shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 py-2">
-      <span className="hidden w-[172px] shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>
-      <div className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={previewDuration} clock={clock} /></div>
+    <footer className={`flex shrink-0 items-center gap-3 border-t border-white/[0.07] bg-[#0b0f15] px-4 ${stripCollapsed ? 'h-8' : 'h-[76px] py-2'}`}>
+      <div className={`flex shrink-0 items-center gap-1 ${stripCollapsed ? 'min-w-0 flex-1' : 'md:w-[172px]'}`}>
+        <button type="button" onClick={toggleStrip} aria-expanded={!stripCollapsed} aria-controls="cf-scene-strip" title={t(language, stripCollapsed ? 'preview.stripExpand' : 'preview.stripCollapse')}
+          aria-label={t(language, stripCollapsed ? 'preview.stripExpand' : 'preview.stripCollapse')}
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-gray-500 hover:bg-white/[0.05] hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          {stripCollapsed ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+        {stripCollapsed
+          ? <span className="truncate text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600">{t(language, 'preview.stripCollapsed', { count: scenes.length })}</span>
+          : <span className="hidden text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-600 md:block">{t(language, 'preview.strip')}</span>}
+      </div>
+      <div id="cf-scene-strip" hidden={stripCollapsed} className="h-full min-w-0 flex-1"><SceneStrip language={language} scenes={scenes} durationSec={previewDuration} clock={clock} /></div>
     </footer>
     <CartDialog language={language} cart={cart} />
     </div>

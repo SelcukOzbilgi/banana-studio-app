@@ -5,6 +5,7 @@ import {
   progressStages, reviewErrors, sceneIssues, setCharacterLook, setScenePrompt, setSceneKind, starterVideoPrompt, topicWithHook, videoCountInfo, wiroFixedPrice,
 } from '../src/lib/contentFactory/planReview.ts';
 import { MESSAGES } from '../src/lib/contentFactory/i18n.ts';
+import { SCENE_STRIP_KEY, readStripCollapsed, writeStripCollapsed } from '../src/lib/contentFactory/sceneStrip.ts';
 import format from '../desktop/server/contentFactory/plan/formats/bogaz-duellosu.mjs';
 import { validatePlan } from '../desktop/server/contentFactory/plan/schema.mjs';
 import { validPlan } from './fixtures/content-factory-plan.mjs';
@@ -164,4 +165,28 @@ test('plan preview scenes follow the plan timing', () => {
 test('new plan strings exist in both languages', () => {
   for (const key of ['review.video.slideshow', 'progress.stage.revise', 'costMeter.approx', 'enhance.noRisk', 'plan.needsFormat'])
     assert.ok(MESSAGES.tr[key] && MESSAGES.en[key], key);
+});
+
+test('progressStages: a "Ne değişsin?" revision shows revise, then the critic when it is on', () => {
+  const run = { mode: 'revise', status: 'running', stage: 'revise', critic: true, steps: [{ step: 'revise', provider: 'claude', status: 'running', durationMs: null }] };
+  assert.deepEqual(progressStages(run).map(s => [s.id, s.state]), [['revise', 'active'], ['critic', 'todo']]);
+  assert.deepEqual(progressStages({ ...run, critic: false, status: 'done', stage: null, steps: [{ step: 'revise', provider: 'claude', status: 'ok', durationMs: 900 }] }).map(s => [s.id, s.state]), [['revise', 'done']]);
+  for (const key of ['plan.revise.label', 'plan.revise.placeholder', 'plan.revise.action', 'progress.titleRevise', 'preview.stripCollapsed']) {
+    assert.ok(MESSAGES.tr[key] && MESSAGES.en[key], key);
+  }
+});
+
+test('scene strip collapse is remembered in storage and survives a broken storage', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); } };
+  assert.equal(readStripCollapsed(storage), false, 'expanded by default');
+  writeStripCollapsed(true, storage);
+  assert.equal(data.get(SCENE_STRIP_KEY), '1');
+  assert.equal(readStripCollapsed(storage), true);
+  writeStripCollapsed(false, storage);
+  assert.equal(readStripCollapsed(storage), false);
+  const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('full'); } };
+  assert.equal(readStripCollapsed(broken), false);
+  assert.doesNotThrow(() => writeStripCollapsed(true, broken));
+  assert.equal(readStripCollapsed(null), false);
 });
