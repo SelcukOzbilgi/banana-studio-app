@@ -23,7 +23,7 @@ import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
 import { nextStep, reachedStep } from '../../lib/contentFactory/steps';
-import { clipsKey, isBusy, itemById, paidClipUsd, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { audioKey, clipsKey, isBusy, itemById, paidClipUsd, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
 import { mixKey, soundProgress } from '../../lib/contentFactory/mix';
 import { FramesStep } from './FramesStep';
 import { VideoStep } from './VideoStep';
@@ -93,7 +93,7 @@ export default function ContentFactoryPanel() {
   const railCost = { estimate: planCost, planPaid: provider === 'gemini', capUsd, overByUsd, production: railNumbers(production.view) };
   const stillProgress = phaseProgress(production.view, 'stills');
   // Sound and clip trims (free): reloaded with the plan; any change recomposes the animatic.
-  const mix = useMix(projectId, language, planState?.plan ? planState.planRevision : null);
+  const mix = useMix(projectId, language, planState?.plan ? planState.planRevision : null, audioKey(production.view));
   const clipProgress = phaseProgress(production.view, 'video');
   const sound = soundProgress(mix.view);
   // Montaj/Bitti (steps 6–7): the montage is read while one of them is open.
@@ -114,7 +114,7 @@ export default function ContentFactoryPanel() {
     ...(sound.total ? { audio: t(language, 'audio.railSub', { ready: sound.ready, total: sound.total }) } : {}),
     ...(renderCount ? { montage: t(language, 'montage.railSub', { n: renderCount }) } : {}),
   } : undefined;
-  const previewMediaKey = `${stillsKey(production.view)}#${clipsKey(production.view)}#${mixKey(mix.view)}`;
+  const previewMediaKey = `${stillsKey(production.view)}#${clipsKey(production.view)}#${mixKey(mix.view)}#${audioKey(production.view)}`;
   const running = planRun.run?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -363,7 +363,7 @@ export default function ContentFactoryPanel() {
                       ? <VideoStep language={language} projectId={projectId} plan={editor.plan} motions={planState?.format?.motionIfStill ?? []} production={production} cart={cart} mix={mix}
                         onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} />
                       : viewing === 'audio'
-                        ? <AudioStep language={language} plan={editor.plan} mix={mix} onGoPlan={() => setViewing('plan')} />
+                        ? <AudioStep language={language} projectId={projectId} plan={editor.plan} mix={mix} production={production} cart={cart} onGoPlan={() => setViewing('plan')} />
                     : viewing === 'montage'
                       ? <MontageStep language={language} montage={montage} onGoPlan={() => setViewing('plan')} onGoFrames={() => setViewing('frames')} onGoAudio={() => setViewing('audio')} onGoDone={() => setViewing('done')} />
                       : viewing === 'done'

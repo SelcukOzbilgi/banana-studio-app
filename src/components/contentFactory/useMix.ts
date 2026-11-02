@@ -5,8 +5,9 @@ import type { MixChange, MixView } from '../../lib/contentFactory/mix';
 import { requestErrorText } from '../../services/contentFactoryPlanService';
 import { changeMix, getMix, uploadToLibrary } from '../../services/contentFactoryMixService';
 
-/** Fork: one episode's sound mix and clip trims (free, no provider calls). Reloads when the plan changes. */
-export function useMix(projectId: string | null, language: FactoryLanguage, planRevision: number | null) {
+/** Fork: one episode's sound mix and clip trims (free, no provider calls). Reloads when the plan changes,
+ * and quietly (keeping the shown view) when `soundKey` changes: a generated sound arrived or was chosen. */
+export function useMix(projectId: string | null, language: FactoryLanguage, planRevision: number | null, soundKey = '') {
   const [view, setView] = useState<MixView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,6 +24,17 @@ export function useMix(projectId: string | null, language: FactoryLanguage, plan
       .catch(reason => { if (!abort.signal.aborted) setError(requestErrorText(reason, languageRef.current, t(languageRef.current, 'audio.error'))); });
     return () => abort.abort();
   }, [projectId, planRevision, nonce]);
+
+  const firstKey = useRef(true);
+  useEffect(() => {
+    if (firstKey.current) { firstKey.current = false; return; }
+    if (!projectId || planRevision == null) return;
+    const abort = new AbortController();
+    getMix(projectId, abort.signal).then(next => { if (!abort.signal.aborted && projectRef.current === projectId) setView(next); }).catch(() => { /* the next change or refresh shows any error */ });
+    return () => abort.abort();
+    // Only the sound key triggers this quiet reload; project and plan changes go through the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soundKey]);
 
   const refresh = useCallback(() => setNonce(n => n + 1), []);
   const change = useCallback(async (next: MixChange): Promise<boolean> => {

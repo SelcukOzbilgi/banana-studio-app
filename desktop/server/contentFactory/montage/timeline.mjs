@@ -33,7 +33,7 @@ export const planSceneIds = plan => (Array.isArray(plan?.scenes) ? plan.scenes :
  *   audioFiles: storage key → absolute copy of each picked library file.
  * @returns {{ timeline: object, scenes: object[], warnings: object[], cues: object[], placeholders: string[] }}
  */
-export function buildMontageTimeline(plan, edits, { media = {}, beatLabels = false, audio = {}, fps = 30, mix = null, audioFiles = {} } = {}) {
+export function buildMontageTimeline(plan, edits, { media = {}, beatLabels = false, audio = {}, fps = 30, mix = null, audioFiles = {}, generatedAudio = {} } = {}) {
   const mixState = normalizeMix(mix);
   const montage = edits ?? emptyMontageEdits();
   const ids = planSceneIds(plan);
@@ -132,7 +132,7 @@ export function buildMontageTimeline(plan, edits, { media = {}, beatLabels = fal
   }
   // Sound from the Ses step: its own levels, scaled by the montage slider (the default slider keeps them as set).
   const timing = Object.fromEntries(scenes.map(({ info, out }) => [info.sceneId, { startSec: out.startSec, durationSec: out.durationSec }]));
-  const sound = mixAudioTracks(plan, mixState, { scenes: timing, totalSec: round3(cursor), fileOf: storagePath => audioFiles[storagePath] ?? null });
+  const sound = mixAudioTracks(plan, mixState, { scenes: timing, totalSec: round3(cursor), fileOf: storagePath => audioFiles[storagePath] ?? null, generated: generatedAudio });
   const scale = role => (volumes[role] ?? 1) / (DEFAULT_VOLUMES[role] || 1);
   const mixed = sound.tracks.map(track => ({ ...track, gain: round3(Math.min(3.98, track.gain * scale(track.role))) }));
   const mixedIds = new Set(mixed.map(track => track.id));

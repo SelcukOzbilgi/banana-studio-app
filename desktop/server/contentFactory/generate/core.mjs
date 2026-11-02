@@ -19,14 +19,16 @@ import { resolveFormat } from '../plan/formats/index.mjs';
 import { planStateFormat } from '../styles/format.mjs';
 import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePrompt } from '../plan/compose.mjs';
 import { clipRequest } from '../av/clips.mjs';
+import { DEFAULT_VOICE, audioRun, isVoice, narrationLanguage } from '../av/audio.mjs';
+import { mixSlots, normalizeMix } from '../av/mix.mjs';
 import {
   ADAPTER_OF, IN_FLIGHT, PENDING, PHASES, STATUS, TERMINAL, attemptGenerationId, authorizeAttempt, budgetView, buildQuote, checkApproval,
   isCurrent, isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt, unitPrice,
 } from './model.mjs';
-import { ProductionError, activeProjects, ensureEpisodeFolders, factoryUnitPrices, mutateProduction, readFactoryProject } from './store.mjs';
+import { FACTORY_AUDIO, ProductionError, activeProjects, ensureEpisodeFolders, factoryUnitPrices, mutateProduction, readFactoryProject } from './store.mjs';
 
 /** Parallel sends per lane. Wiro images take ~20–40 s and clips ~3 min, so stills and clips run side by side; the budget cap is checked per send. */
-export const DEFAULT_LIMITS = Object.freeze({ image: 6, video: 3, audio: 1 });
+export const DEFAULT_LIMITS = Object.freeze({ image: 6, video: 3, audio: 3 });
 const LOCKABLE = new Set(['character', 'still']);
 const MAX_PROMPT = 8000;
 /**
@@ -56,7 +58,11 @@ const errorOf = (code, message) => ({ code, message: clean(message) || code });
  */
 export function createGenerationCore({ workspace, adapters = {}, prices = () => factoryUnitPrices(workspace), clock = { now: () => Date.now() }, limits = {}, pollMs = 3000, log = () => {} }) {
   const caps = { ...DEFAULT_LIMITS, ...limits };
-  const available = { image: !!adapters.image, video: !!adapters.video, audio: !!adapters.audio };
+  /** Audio also needs the Wiro keys (its adapter calls Wiro itself); without them its items say "add your Wiro key". */
+  const availability = () => {
+    const audioReady = !!adapters.audio && adapters.audio.ready?.() !== false;
+    return { available: { image: !!adapters.image, video: !!adapters.video, audio: audioReady }, reasons: adapters.audio && !audioReady ? { audio: 'audio_no_wiro' } : {} };
+  };
   /** generationId → last poll time (memory only). */
   const polled = new Map();
   /** Attempts whose adapter call is running in this process. */
@@ -74,7 +80,8 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
   const quoteOf = (project, production, request, mode) => {
     const ctx = context(project);
     if (!ctx.plan) throw new ProductionError('no_plan', 409);
-    return buildQuote({ plan: ctx.plan, planGeneration: ctx.planGeneration, production, prices: prices(), paymentMode: mode ?? ctx.paymentMode, capUsd: ctx.capUsd, available, request });
+    const { available, reasons } = availability();
+    return buildQuote({ plan: ctx.plan, planGeneration: ctx.planGeneration, production, prices: prices(), paymentMode: mode ?? ctx.paymentMode, capUsd: ctx.capUsd, available, reasons, request });
   };
 
   // ── Reads ────────────────────────────────────────────────────────────────
@@ -89,10 +96,12 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
     const cart = ctx.plan ? quoteOf(project, production, {}) : null;
     // "Kalan tahmin": every still-needed item of every phase, priced (not just the next step).
     const remaining = ctx.plan ? quoteOf(project, production, { phases: [...PHASES] }, 'cart') : null;
+    const unit = prices();
     return {
       projectId: project.id, revision: production.revision, paymentMode: ctx.paymentMode, planGeneration: ctx.planGeneration,
-      available, folder: production.folder, unitPrices: { image: unitPrice('still', prices()), video: unitPrice('video', prices(), 5) },
-      items: items.map(item => publicItem(item, production.items[item.id], ctx.planGeneration)),
+      available: availability().available, folder: production.folder,
+      unitPrices: { image: unitPrice('still', unit), video: unitPrice('video', unit, 5), ...(unit.audio ? { audio: { ...unit.audio, models: { narration: FACTORY_AUDIO.narration.slug, music: FACTORY_AUDIO.music.slug, sfx: FACTORY_AUDIO.sfx.slug } } } : {}) },
+      items: items.map(item => publicItem(item, production.items[item.id], ctx.planGeneration, unit)),
       budget: { ...budget, approvedUsd: round4(budget.pendingUsd + budget.inFlightUsd), remainingUsd: remaining?.totalUsd ?? 0, remainingApprox: !!remaining?.approximate },
       cart,
       // What each clip request will be before it is paid for (clip inspector): prompt, seconds, aspect, model.
@@ -107,16 +116,18 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
   const normalize = value => normalizeProduction(value);
 
   const mediaUrl = key => { try { return workspace.mediaUrl(key); } catch { return null; } };
-  function publicItem(planItem, item, planGeneration) {
+  function publicItem(planItem, item, planGeneration, unit) {
     const selected = selectedAttempt(item);
+    // Audio: what one new run of this track costs and sends (shown on its row before it is added to the cart).
+    const audio = planItem.kind === 'audio' ? { role: planItem.role, prompt: planItem.prompt, seconds: planItem.seconds ?? null, chars: planItem.chars ?? null, quote: unitPrice('audio', unit, null, planItem) } : {};
     return {
-      id: planItem.id, kind: planItem.kind, ref: planItem.ref, phase: planItem.phase, label: planItem.label, deps: planItem.deps,
+      id: planItem.id, kind: planItem.kind, ref: planItem.ref, phase: planItem.phase, label: planItem.label, deps: planItem.deps, ...audio,
       locked: !!item?.locked, selected: selected?.n ?? null,
       stale: !!selected && selected.planGeneration != null && planGeneration != null && selected.planGeneration !== planGeneration,
       attempts: (item?.attempts ?? []).map(a => ({
         n: a.n, status: a.status, estimateUsd: a.estimateUsd, verified: !!a.verified, actualUsd: a.actualUsd ?? null, charged: a.charged ?? null,
         basePrompt: a.basePrompt ?? null, createdAt: a.createdAt ?? null, submittedAt: a.submittedAt ?? null, finishedAt: a.finishedAt ?? null,
-        waitReason: a.waitReason ?? null, error: a.error ?? null, planGeneration: a.planGeneration ?? null, fullPrompt: a.fullPrompt ?? null,
+        waitReason: a.waitReason ?? null, error: a.error ?? null, planGeneration: a.planGeneration ?? null, fullPrompt: a.fullPrompt ?? null, ...(a.voice ? { voice: a.voice } : {}),
         asset: a.asset ? { ...a.asset, url: mediaUrl(a.asset.storagePath) } : null,
       })),
     };
@@ -152,11 +163,15 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
         totalUsd: check.totalUsd, allowOverCap: !!(check.exceeds && allowOverCap), capUsd: ctx.capUsd,
       };
       production.approvals.push(approval);
+      // The narrator voice is the episode's choice at approval time; a later change applies to new runs only.
+      const savedVoice = normalizeMix(project.mix).voice;
+      const voice = isVoice(savedVoice) ? savedVoice : DEFAULT_VOICE;
       for (const line of check.lines) {
         const item = production.items[line.itemId] ??= { id: line.itemId, kind: line.kind, ref: line.ref, locked: false, selected: null, attempts: [] };
         item.attempts.push({
           n: line.n, status: STATUS.QUEUED, approvalId: approval.id, estimateUsd: line.estimateUsd, verified: line.verified,
-          basePrompt: line.basePrompt, planGeneration: ctx.planGeneration, ...(line.seconds ? { seconds: line.seconds } : {}), generationId: attemptGenerationId(project.id, line.itemId, line.n),
+          basePrompt: line.basePrompt, planGeneration: ctx.planGeneration, ...(line.seconds ? { seconds: line.seconds } : {}), ...(line.role === 'narration' ? { voice } : {}),
+          generationId: attemptGenerationId(project.id, line.itemId, line.n),
           createdAt: now, submittedAt: null, finishedAt: null, actualUsd: null, charged: null, asset: null, error: null, waitReason: null,
         });
       }
@@ -272,6 +287,13 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
     const { plan, format } = ctx;
     const avoid = format ? `\n\nAvoid: ${composeNegativePrompt(format)}` : '';
     const base = { projectId: project.id, itemId: item.id, kind: item.kind, n: attempt.n, generationId: attempt.generationId, folderId: production.folder?.episodeFolderId ?? null, label: `${project.seriesTitle || 'Content Factory'} #${project.episodeNumber} · ${item.id}` };
+    if (item.kind === 'audio') {
+      // The approved text (narration is billed per character of it), cue length and voice; never re-read from a later plan edit.
+      const slot = mixSlots(plan).find(entry => entry.id === item.ref);
+      if (!slot || !attempt.basePrompt) return null;
+      const run = audioRun(slot.role, { prompt: attempt.basePrompt, seconds: attempt.seconds ?? null, voice: attempt.voice ?? DEFAULT_VOICE, languageCode: narrationLanguage(project, plan) }, FACTORY_AUDIO);
+      return { ...base, role: slot.role, trackId: slot.id, prompt: run.fields.prompt, slug: run.slug, fields: run.fields };
+    }
     if (item.kind === 'character') {
       const character = plan.characters.find(c => c.id === item.ref);
       if (!character) return null;
@@ -413,6 +435,12 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
           const shown = selectedAttempt(target);
           if (target.locked && shown && !isCurrent(shown, fresh.planState?.generation ?? null)) target.locked = false;
           if (!target.locked) target.selected = current.n;
+          // A new sound is what the user paid for: its track plays it (a library file picked before steps aside; picking one again overrides it).
+          if (target.kind === 'audio') {
+            const mix = normalizeMix(fresh.mix);
+            const saved = mix.tracks[target.ref];
+            if (saved?.source) return { projectPatch: { mix: { ...mix, revision: mix.revision + 1, tracks: { ...mix.tracks, [target.ref]: { ...saved, source: null } } } } };
+          }
         } else if (state.status === 'missing' && state.charged === null) {
           // The result row was deleted (gallery) after the request may have reached the provider: the charge is unknown.
           Object.assign(current, { status: STATUS.FAILED, charged: null, finishedAt: at, error: errorOf('row_deleted', state.error ?? 'The result was deleted before it arrived; the request may have been charged.') });
@@ -508,5 +536,5 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
   }
   function stop() { if (timer) clearInterval(timer); timer = null; }
 
-  return { view, quote, approve, approveOverCap, cancel, retry, select, lock, tick, wake, start, stop, recover, available };
+  return { view, quote, approve, approveOverCap, cancel, retry, select, lock, tick, wake, start, stop, recover, get available() { return availability().available; } };
 }

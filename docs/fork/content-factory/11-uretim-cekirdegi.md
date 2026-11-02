@@ -24,7 +24,7 @@ Approval = { id, at, mode, phase, lines: [{ itemId, n, estimateUsd }], totalUsd,
 ```
 
 Durumlar: `queued` → `submitting` → `running` → `done | failed`; `paused_budget` (tavan), `unknown` (gönderildi ama doğrulanamadı; yalnız izlenir), `cancelled`.
-Kalem kimlikleri plandan gelir: `char:<id>`, `still:<sahne>`, `video:<sahne>`, `audio:narration`, `audio:music`.
+Kalem kimlikleri plandan gelir: `char:<id>`, `still:<sahne>`, `video:<sahne>` ve Ses adımının her izi için bir kalem (`av/mix.mjs mixSlots`): `audio:vo-<sahne>` (spiker satırı), `audio:sfx-<sahne>-<n>` (efekt işareti), `audio:music` (müzik yatağı).
 Sıra: kare, sahnedeki karakterlerin sayfaları **kilitli** olunca; klip, sahne karesi **onaylı (kilitli)** olunca gönderilir. Eşzamanlılık: görsel 2, video 2 (Wiro video sınırıyla aynı).
 
 ## Fiyatlar
@@ -33,7 +33,7 @@ Sıra: kare, sahnedeki karakterlerin sayfaları **kilitli** olunca; klip, sahne 
 |---|---|---|
 | Karakter sayfası, sahne karesi | Kayıtlı Wiro kataloğunda `google/nano-banana-2-1` 1K satırı; yoksa ≈ $0,063 **doğrulanmamış** | `store.mjs` `factoryUnitPrices` → `wiroFixedPrice` |
 | Video klip (Seedance 2.5, 720p) | 5 sn ≈ $1,25 **doğrulanmamış**, saniyeyle doğrusal (12 Video) | `model.mjs` `DESIGN_PRICES`, `av/clips.mjs` |
-| Ses | Uygulamada üretim yolu yok → sepette "girmeyenler" altında, onaylanamaz | `UNAVAILABLE_REASON.audio` |
+| Ses | Anlatım karakter başına $0,00008 (Eleven v4, doğrulanmış), müzik istek başına $0,04 (Lyria 3), efekt üst sınır $0,06 (Sound Effects v3, ≈ doğrulanmamış). Wiro anahtarı yoksa "girmeyenler" altında `no_wiro` | `generate/store.mjs FACTORY_AUDIO`, `model.mjs audioPrice` |
 
 ## Adaptörler → uygulamanın mevcut yolları
 
@@ -41,7 +41,7 @@ Sıra: kare, sahnedeki karakterlerin sayfaları **kilitli** olunca; klip, sahne 
 |---|---|---|
 | `image` (`adapters.mjs` `createImageAdapter`) | `/api/openai-image-enqueue` işleyicisi (`api/openai-image-enqueue.ts:8`) → `enqueue_image_job` (`desktop/server/store.mjs:151`) → iş döngüsü (`desktop/server/main.mjs:50`) → `runImageJob` (`api/_lib/imageJobRunner.ts`) → Wiro (`api/_lib/wiro.ts` `requestWiroImage`) | Model `gemini-nano-banana-2.1`, sağlayıcı `wiro`, 1K. Referanslar: kilitli sayfalar yerel medya URL'si olarak (`personId`, `personName`); Wiro'ya multipart gider. Sonuç normal galeri satırıdır, bölüm klasöründe. İptal yalnız kuyrukta bekleyen (claim edilmemiş) işte mümkün. |
 | `video` (`createVideoAdapter`) | `main.mjs:66` sarmalı (yerel kareyi Wiro'ya yükler) → `api/seedance-video.ts:28/52` → `api/_lib/wiroVideo.ts:123/165` | `image_to_video`, Seedance 2.5, 720p, 9:16, 5 sn, `generateAudio: false`. Önce galeri satırı yazılır; rota satır başına tek Run gönderir. Wiro'ya gitmiş klip iptal edilemez. |
-| `audio` | yok | Ses adımı kullanıcının dosyalarıyla çalışır, ücretsiz (12). |
+| `audio` (`createAudioAdapter`) | `main.mjs` imzalı Wiro istemcisi (`api/_lib/wiro.ts` yardımcıları) → doğrudan `/Run/<slug>` ve `/Task/Detail` | İş kaydı (`content_factory_audio_jobs`) Run'dan önce yazılır; kaydı olan iş bir daha gönderilmez. 429 → kayıt silinir, aynı deneme bekleyip yeniden gider. Onaylanan metin, efekt süresi ve spiker sesi onayda dondurulur. Sonuç `media/<kullanıcı>/content-factory/audio-generated/` altına kopyalanır, kendi izinde çalar; kütüphaneden seçilen dosya onu geçersiz kılar. Başarılı Run başına bir `usage_logs` satırı (action `generate`). |
 
 Adaptör arayüzü (sahteleri testlerde): `submit(job) → { status: accepted|rejected|deferred|unknown }`, `poll(job) → { status: running|done|failed|missing|unknown, asset?, actualUsd?, charged? }`, `cancel?(job) → { cancelled }`.
 

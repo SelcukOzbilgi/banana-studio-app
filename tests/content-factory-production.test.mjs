@@ -71,7 +71,9 @@ test('cart math: items, design estimates marked unverified, stepwise and unavail
   assert.equal(cart.totalUsd, Math.round((15 * DESIGN_PRICES.imageUsd + 3 * DESIGN_PRICES.videoClipUsd) * 10000) / 10000);
   assert.equal(cart.approximate, true);
   assert.ok(cart.lines.every(line => line.verified === false && line.n === 1));
-  assert.deepEqual(cart.unavailable.map(u => u.itemId).sort(), ['audio:music', 'audio:narration']);
+  // One audio item per Ses track: the narration line, every sound cue, the music bed.
+  assert.deepEqual(cart.unavailable.map(u => u.itemId).sort(), ['audio:music', 'audio:sfx-s01-1', 'audio:sfx-s02-1', 'audio:sfx-s03-1', 'audio:sfx-s04-1', 'audio:sfx-s05-1', 'audio:sfx-s06-1',
+    'audio:sfx-s07-1', 'audio:sfx-s08-1', 'audio:sfx-s09-1', 'audio:sfx-s10-1', 'audio:sfx-s11-1', 'audio:sfx-s12-1', 'audio:vo-s01']);
   assert.equal(cart.unavailable[0].code, 'no_audio_path');
   assert.equal(cart.budget.exceeds, false);
   // A known catalog price is used and marked verified; the clip stays an estimate.
@@ -126,7 +128,7 @@ test('approval enforcement: no recorded approval, a wrong total or a stale line 
   const quote = c.quote(id2, { items: ['char:char_lodos'] });
   assert.throws(() => c.approve(id2, { lines: quoteLines(quote), totalUsd: quote.totalUsd - 0.01 }), e => e.code === 'quote_changed');
   assert.throws(() => c.approve(id2, { lines: [{ itemId: 'char:char_lodos', n: 2 }], totalUsd: quote.totalUsd }), e => e.code === 'quote_changed');
-  assert.throws(() => c.approve(id2, { lines: [{ itemId: 'audio:narration', n: 1 }], totalUsd: 0 }), e => e.code === 'unavailable');
+  assert.throws(() => c.approve(id2, { lines: [{ itemId: 'audio:vo-s01', n: 1 }], totalUsd: 0 }), e => e.code === 'unavailable');
   assert.equal(read(id2).production, undefined, 'nothing recorded');
   await c.tick();
   assert.equal(image.calls.submit.length, 0);

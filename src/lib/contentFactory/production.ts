@@ -11,7 +11,10 @@ export type WaitReason = 'needs_locked_sheet' | 'needs_locked_still' | 'budget_c
 
 export const PRODUCTION_PHASES: readonly ProductionPhase[] = ['characters', 'stills', 'video', 'audio'];
 
-export interface ProductionAsset { generationId: string; storagePath: string; mediaType: 'image' | 'video'; url: string | null }
+export interface ProductionAsset { generationId: string; storagePath: string; mediaType: 'image' | 'video' | 'audio'; url: string | null }
+export type AudioRole = 'narration' | 'sfx' | 'music';
+/** Price of one new run (audio rows show it before anything is added to the cart). */
+export interface UnitQuote { usd: number | null; verified: boolean }
 export interface ProductionAttempt {
   n: number;
   status: AttemptStatus;
@@ -29,6 +32,8 @@ export interface ProductionAttempt {
   planGeneration: number | null;
   /** The full text that went to the provider (prompt + locked looks + negatives), once sent. */
   fullPrompt?: string | null;
+  /** Narration: the Eleven v4 voice it was approved with. */
+  voice?: string;
   asset: ProductionAsset | null;
 }
 export interface ProductionItem {
@@ -43,8 +48,15 @@ export interface ProductionItem {
   /** The shown result was made for an older plan. */
   stale: boolean;
   attempts: ProductionAttempt[];
+  /** Audio items (one per Ses track, ref = track id): what a new run sends and costs. */
+  role?: AudioRole;
+  prompt?: string;
+  seconds?: number | null;
+  chars?: number | null;
+  quote?: UnitQuote;
 }
-export interface CartLine { itemId: string; n: number; kind: ProductionKind; phase: ProductionPhase; ref: string; label: string; estimateUsd: number; verified: boolean; regenerate: boolean; /** Clips: requested seconds (the price follows them). */ seconds?: number }
+export interface CartLine { itemId: string; n: number; kind: ProductionKind; phase: ProductionPhase; ref: string; label: string; estimateUsd: number; verified: boolean; regenerate: boolean; /** Clips: requested seconds (the price follows them); sound cues: their length. */ seconds?: number;
+  /** Audio: the track's role, the exact text sent and, for narration, its billed characters. */ role?: AudioRole; prompt?: string; chars?: number }
 /** What one clip request will be before it is paid for (server: av/clips.mjs clipRequest). */
 export interface ClipRequest { model: string; slug: string; quality: string; mode: 'image_to_video'; generateAudio: boolean; durationSec: number; aspectRatio: string; prompt: string }
 export interface CartBudget {
@@ -76,7 +88,9 @@ export interface ProductionView {
   planGeneration: number | null;
   available: { image: boolean; video: boolean; audio: boolean };
   /** One new image (sheet or still) and one clip; verified = the app's saved Wiro price, otherwise the design estimate. */
-  unitPrices: { image: { usd: number; verified: boolean }; video: { usd: number; verified: boolean } };
+  unitPrices: { image: { usd: number; verified: boolean }; video: { usd: number; verified: boolean };
+    /** Wiro audio rules: Eleven v4 per prompt character, Lyria 3 per request, Sound Effects v3 upper bound (unverified). */
+    audio?: { ttsUsdPerChar: number; musicUsd: number; sfxMaxUsd: number; models: { narration: string; music: string; sfx: string } } };
   folder: { seriesFolderId: string; episodeFolderId: string } | null;
   items: ProductionItem[];
   budget: ProductionBudget;
@@ -198,6 +212,28 @@ export function framesBlocker(view: ProductionView | null, hasPlan: boolean): Fr
 /** Changes whenever a scene's shown clip changes: the animatic recomposes on it. */
 export const clipsKey = (view: ProductionView | null): string =>
   itemsOfKind(view, 'video').map(item => `${item.ref}:${shownAttempt(item)?.asset?.generationId ?? '-'}`).join('|');
+
+/** Changes whenever a track's shown generated sound changes: the mix view and the animatic reload on it. */
+export const audioKey = (view: ProductionView | null): string =>
+  itemsOfKind(view, 'audio').map(item => `${item.ref}:${shownAttempt(item)?.asset?.generationId ?? '-'}`).join('|');
+
+/** Audio items that still need a first (or new, after a failure) run: the "generate all" quote. */
+export function audioToGenerate(view: ProductionView | null): { items: ProductionItem[]; totalUsd: number; approximate: boolean } {
+  const items = itemsOfKind(view, 'audio').filter(item => { const state = itemState(item); return state === 'empty' || state === 'failed' || state === 'cancelled' || (state === 'done' && item.stale); })
+    .filter(item => item.quote?.usd != null);
+  return { items, totalUsd: round4(items.reduce((sum, item) => sum + (item.quote?.usd ?? 0), 0)), approximate: items.some(item => !item.quote?.verified) };
+}
+
+/** Why sound cannot be generated yet (the upload path always works). */
+export type AudioBlocker = 'no_plan' | 'no_audio_path' | 'no_wiro' | 'nothing';
+export function audioBlocker(view: ProductionView | null, hasPlan: boolean, extras = 0): AudioBlocker | null {
+  if (!hasPlan) return 'no_plan';
+  if (!view) return null;
+  if (!view.wiroConfigured) return 'no_wiro';
+  if (!view.available.audio) return 'no_audio_path';
+  if (!audioToGenerate(view).items.length && !extras) return 'nothing';
+  return null;
+}
 
 /** Why the clip cart cannot be approved yet (shown next to the disabled control). */
 export type VideoBlocker = 'no_plan' | 'no_video_scenes' | 'no_video_path' | 'no_wiro' | 'busy' | 'nothing';

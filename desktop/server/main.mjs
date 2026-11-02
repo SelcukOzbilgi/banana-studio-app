@@ -15,7 +15,7 @@ import { createFactoryProduction } from './contentFactory/generate/index.mjs';
 import { createMontageService } from './contentFactory/montage/service.mjs';
 import { createPreviewRegistry } from './contentFactory/hyperframes/preview.mjs';
 import { createHyperframesRuntime } from './contentFactory/hyperframes/runtime.mjs';
-import { wiroPost } from '../../api/_lib/wiro.ts';
+import { isWiroOutputUrl, isWiroRateLimit, parseWiroTask, wiroPost, WiroError } from '../../api/_lib/wiro.ts';
 import { runImageJob, ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
 import openaiText from '../../api/openai-text-generate.ts';
 import openrouterText from '../../api/openrouter-text-generate.ts';
@@ -81,7 +81,9 @@ for(const [name,provider] of [['fal-image-generate','fal'],['fal-h3-video','fal'
  const original=routes[name];routes[name]=async(req,res)=>{if(req.method==='POST'){try{req.body=await prepareMedia(provider,req.body);}catch(error){return res.status(400).json({error:error.message});}}return original(req,res);};
 }
 // Content Factory production: approval-gated stills and clips through the image queue and the Seedance route above.
-const factory=createFactoryProduction({workspace,enqueue:routes['openai-image-enqueue'],seedance:routes['seedance-video'],wake});Object.assign(routes,factory.routes);
+// Ses: TTS, music and SFX straight on Wiro (signed server-side; the keys never reach the WebView).
+const wiroAudio={post:(path,body)=>wiroPost(path,body,{signal:AbortSignal.timeout(path==='/Task/Detail'?30_000:120_000)}),parseTask:parseWiroTask,isRateLimit:isWiroRateLimit,isRejected:error=>error instanceof WiroError&&error.rejected,isOutputUrl:isWiroOutputUrl,fetch:(url,init)=>fetch(url,init)};
+const factory=createFactoryProduction({workspace,enqueue:routes['openai-image-enqueue'],seedance:routes['seedance-video'],wiroAudio,wake});Object.assign(routes,factory.routes);
 const root=launch.webRoot || path.join(path.dirname(fileURLToPath(import.meta.url)),'web');
 const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,routes,onWake:wake,previews});
 process.env.SUPABASE_URL=http.origin;

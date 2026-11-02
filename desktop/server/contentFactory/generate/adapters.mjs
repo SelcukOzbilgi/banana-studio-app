@@ -9,13 +9,19 @@
 //   video → /api/seedance-video handler as wired in main.mjs (local media becomes
 //           Wiro uploads): Seedance 2.5 on Wiro, image_to_video from the scene
 //           still. One paid Run per generation row (api/_lib/wiroVideo.ts).
-//   audio → none: the app has no audio generation path; the core lists audio
-//           items as unavailable.
+//   audio → Wiro directly (no app route exists for sound): Eleven v4 narration,
+//           Lyria 3 music, Sound Effects v3 cues. One paid Run per attempt, kept
+//           on a durable job record (content_factory_audio_jobs) written before
+//           the Run, then free Task/Detail checks and a CDN copy into workspace media.
 //
-// Keys never pass through here: the handlers read them server-side.
+// Keys never pass through here: the handlers (and the injected Wiro client)
+// read them server-side.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { LOCAL_AUTH } from '../../context.mjs';
-import { FACTORY_IMAGE_MODEL, FACTORY_IMAGE_RESOLUTION } from './store.mjs';
+import { FACTORY_IMAGE_MODEL, FACTORY_IMAGE_RESOLUTION, wiroConfigured } from './store.mjs';
+import { GENERATED_DIR } from '../av/store.mjs';
 import { VIDEO_MODEL_LIMITS } from '../av/clips.mjs';
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -209,6 +215,157 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
       await logClipUsage(finished, usd);
       return { status: 'done', asset: { generationId: row.id, storagePath, mediaType: 'video' }, actualUsd: usd };
     },
+    async cancel() { return { cancelled: false }; },
+  };
+}
+
+/** Durable record of every audio Run: { id, slug, role, state, sentAt, taskId, storagePath, usd, usageLogged, error, charged }. */
+export const AUDIO_JOBS = 'content_factory_audio_jobs';
+const AUDIO_SLUGS = /^(elevenlabs\/eleven-v4|google\/lyria-3|elevenlabs\/sound-effects-v3)$/;
+const TASK_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+const AUDIO_TYPE = /^(?:audio\/(?:mpeg|mp3|wav|x-wav|wave|mp4|x-m4a)|application\/octet-stream|binary\/octet-stream)$/;
+const EXT_OF = { 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a' };
+
+/**
+ * Audio adapter: calls Wiro itself through an injected client (main.mjs passes
+ * the app's signed Wiro helpers from api/_lib/wiro.ts; tests pass fakes).
+ *
+ * Money rules on top of the core's (marker before submit, approval, cap):
+ * - The job record is written before the Run; a record that exists is never
+ *   sent again (a Run whose answer was lost stays "sent, unconfirmed" and is
+ *   only observed, then given up on as "maybe charged").
+ * - A rate-limit refusal (429) means no task was created: the record is
+ *   removed and the core waits and sends the same attempt again.
+ * - One usage_logs row per finished Run, claimed on the record in one
+ *   immediate transaction.
+ *
+ * @param {{ workspace: any, wiro: { post: (path: string, body: object) => Promise<any>, parseTask: (detail: any) => { state: string, status: string, outputs: { url: string, contentType: string, size: number|null }[], costUsd: number|null, error?: string },
+ *   isRateLimit: (error: unknown) => boolean, isRejected: (error: unknown) => boolean, isOutputUrl: (url: string) => boolean, fetch: typeof fetch },
+ *   configured?: () => boolean, now?: () => number }} options
+ */
+export function createAudioAdapter({ workspace, wiro, configured = wiroConfigured, now = () => Date.now() }) {
+  const record = id => workspace.get(AUDIO_JOBS, id);
+  const save = (id, value) => workspace.put(AUDIO_JOBS, id, value);
+  const forget = id => workspace.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(AUDIO_JOBS, id);
+  /** Claims the record for sending in one immediate transaction: two app builds never both send it. */
+  const claimSend = (job, slug) => transaction(workspace, () => {
+    if (record(job.generationId)) return false;
+    save(job.generationId, { id: job.generationId, slug, role: job.role, trackId: job.trackId, projectId: job.projectId, state: 'sending', sentAt: now(), taskId: null, storagePath: null, usd: null, usageLogged: false, error: null, charged: null, prompt: String(job.prompt ?? '').slice(0, 500) });
+    return true;
+  });
+  const claimUsageLog = id => transaction(workspace, () => {
+    const current = record(id);
+    if (!current || current.usageLogged) return false;
+    save(id, { ...current, usageLogged: true });
+    return true;
+  });
+  /** The usage row of one finished Run (action "generate": the shared usage_logs check has no audio action); missing cost stays NULL. */
+  const logUsage = async current => {
+    let claimed = false;
+    try {
+      claimed = claimUsageLog(current.id);
+      if (!claimed) return;
+      await workspace.client(true).from('usage_logs').insert({ user_id: workspace.user.id, action: 'generate', model: current.slug, prompt: `Content Factory · ${current.role ?? 'audio'}: ${current.prompt ?? ''}`.slice(0, 500), image_count: 0, estimated_cost: current.usd });
+    } catch {
+      // Not written: released so a later poll logs it (logging never fails a finished sound).
+      if (claimed) { try { const latest = record(current.id); if (latest) save(current.id, { ...latest, usageLogged: false }); } catch { /* best effort */ } }
+    }
+  };
+  const doneAnswer = current => ({ status: 'done', asset: { generationId: current.id, storagePath: current.storagePath, mediaType: 'audio' }, actualUsd: Number.isFinite(current.usd) ? current.usd : null });
+
+  /** Wiro CDN only, HTTPS, no redirects, bounded size. */
+  async function download(url) {
+    if (!wiro.isOutputUrl(url)) throw new Error('Wiro returned an unsupported audio location.');
+    const file = await wiro.fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
+    const type = (file.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!file.ok || Number(file.headers.get('content-length')) > MAX_AUDIO_BYTES) throw new Error('The Wiro sound could not be downloaded.');
+    if (type && !AUDIO_TYPE.test(type)) throw new Error('Wiro returned a file that is not a supported sound.');
+    const bytes = Buffer.from(await file.arrayBuffer());
+    if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) throw new Error('The Wiro sound exceeds the download limit.');
+    const fromUrl = /\.(mp3|wav|m4a)(?:\?|$)/i.exec(url)?.[1]?.toLowerCase();
+    return { bytes, ext: EXT_OF[type] ?? fromUrl ?? 'mp3' };
+  }
+
+  return {
+    ready: () => !!configured(),
+    async submit(job) {
+      if (!ID.test(job.generationId)) return { status: 'rejected', error: 'Invalid generation id.' };
+      if (!AUDIO_SLUGS.test(job.slug ?? '') || !job.fields || typeof job.fields.prompt !== 'string' || !job.fields.prompt.trim()) return { status: 'rejected', error: 'Invalid audio request.' };
+      const existing = record(job.generationId);
+      // Sent before (this or another app build): observed, never sent again.
+      if (existing?.taskId) return { status: 'accepted' };
+      if (existing) return existing.state === 'failed' && existing.charged === false ? { status: 'rejected', error: existing.error ?? 'Wiro refused this sound.' } : { status: 'unknown', error: 'This sound was already sent; its answer is checked, it is not sent again.' };
+      if (!configured()) return { status: 'rejected', error: 'Open Provider keys and add your Wiro API key and secret. No sound was started.' };
+      if (!claimSend(job, job.slug)) return { status: 'unknown', error: 'This sound was already sent; its answer is checked, it is not sent again.' };
+      let run;
+      try { run = await wiro.post(`/Run/${job.slug}`, job.fields); }
+      catch (error) {
+        // A rate-limit refusal created no task: the record goes and the core sends the same attempt again later.
+        if (wiro.isRateLimit(error)) { forget(job.generationId); return { status: 'deferred', retryAfterMs: 60_000, error: 'Wiro is busy; no sound was started. It is sent again in a minute.' }; }
+        if (wiro.isRejected(error)) {
+          save(job.generationId, { ...record(job.generationId), state: 'failed', charged: false, error: String(error?.message ?? 'Wiro refused the request.').slice(0, 300) });
+          return { status: 'rejected', error: `${String(error?.message ?? 'Wiro refused the request.').slice(0, 250)} No sound was started.` };
+        }
+        // 5xx, network, unreadable body: a task may exist. Kept as sent; only observed.
+        return { status: 'unknown', error: 'Wiro acceptance of this sound could not be confirmed. It is not sent again; check Wiro usage.' };
+      }
+      const taskId = String(run?.taskid ?? '');
+      if (!TASK_ID.test(taskId)) return { status: 'unknown', error: 'Wiro accepted the sound but returned no task ID. Check Wiro usage before generating again.' };
+      save(job.generationId, { ...record(job.generationId), state: 'sent', taskId });
+      return { status: 'accepted' };
+    },
+    async poll(job) {
+      const current = record(job.generationId);
+      // The record is written before the Run: none means nothing was sent.
+      if (!current) return { status: 'missing' };
+      if (current.state === 'done' && current.storagePath) { if (!current.usageLogged) await logUsage(current); return doneAnswer(record(current.id) ?? current); }
+      if (current.state === 'failed') return { status: 'failed', charged: current.charged ?? null, error: current.error ?? 'The sound could not be generated.', ...(current.code ? { code: current.code } : {}) };
+      if (!current.taskId) {
+        // Sent but the task id never arrived: after a long wait it ends as failed with an unknown charge.
+        if (now() - (current.sentAt ?? 0) > UNCONFIRMED_GIVE_UP_MS) {
+          const error = 'Wiro never confirmed this sound and no task id was saved. It may have been charged; check Wiro usage before trying again.';
+          save(current.id, { ...current, state: 'failed', charged: null, code: 'unconfirmed_timeout', error });
+          return { status: 'failed', charged: null, code: 'unconfirmed_timeout', error };
+        }
+        return { status: 'unknown' };
+      }
+      let task;
+      try { task = wiro.parseTask(await wiro.post('/Task/Detail', { taskid: current.taskId })); }
+      catch { return { status: 'running' }; }
+      if (task.state === 'running') return { status: 'running' };
+      if (task.state === 'cancelled' || task.state === 'failed') {
+        // Wiro bills no failed or cancelled task.
+        const error = `Wiro could not generate this sound (task ${current.taskId}): ${task.error || 'unknown error'} Wiro does not bill failed tasks.`.slice(0, 300);
+        save(current.id, { ...current, state: 'failed', charged: false, error });
+        return { status: 'failed', charged: false, error };
+      }
+      const output = task.outputs.find(item => /^audio\//.test(item.contentType) || /\.(?:mp3|wav|m4a)(?:\?|$)/i.test(item.url));
+      if (!output || !wiro.isOutputUrl(output.url)) {
+        // Finished (and billed) without a usable file: the charge is unknown to us.
+        const error = `Wiro task ${current.taskId} finished without a usable sound. It may have been charged; check Wiro usage before generating again.`;
+        save(current.id, { ...current, state: 'failed', charged: null, error });
+        return { status: 'failed', charged: null, error };
+      }
+      let file;
+      // The task is kept; the copy is tried again on the next check.
+      try { file = await download(output.url); } catch { return { status: 'running' }; }
+      const storagePath = `${workspace.user.id}/${GENERATED_DIR}/${current.id}.${file.ext}`;
+      const target = workspace.mediaPath(storagePath);
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(target, file.bytes, { mode: 0o600 });
+      const finished = transaction(workspace, () => {
+        const latest = record(current.id);
+        // Another app build finished it meanwhile: keep its record.
+        if (latest?.state === 'done' && latest.storagePath) return latest;
+        const next = { ...latest, state: 'done', storagePath, usd: Number.isFinite(task.costUsd) && task.costUsd >= 0 ? task.costUsd : null };
+        save(current.id, next);
+        return next;
+      });
+      await logUsage(finished);
+      return doneAnswer(finished);
+    },
+    /** Once claimed for sending, Wiro has (or may have) it: nothing to stop here. */
     async cancel() { return { cancelled: false }; },
   };
 }

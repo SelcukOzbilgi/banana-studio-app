@@ -13,6 +13,17 @@ export const PROJECTS = 'content_factory_projects';
 export const FACTORY_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 export const FACTORY_IMAGE_SLUG = 'google/nano-banana-2-1';
 export const FACTORY_IMAGE_RESOLUTION = '1K';
+/**
+ * Wiro audio models of the Ses step and their prices (Wiro catalog, read 2026-11-02).
+ * Eleven v4 bills every prompt character; Lyria 3 is one 30 s clip per request;
+ * Sound Effects v3 is "$0.002 to $0.06 per request" with no published rule, so
+ * the upper bound is quoted and marked unverified.
+ */
+export const FACTORY_AUDIO = Object.freeze({
+  narration: Object.freeze({ slug: 'elevenlabs/eleven-v4', usdPerChar: 0.00008, verified: true }),
+  music: Object.freeze({ slug: 'google/lyria-3', usd: 0.04, verified: true }),
+  sfx: Object.freeze({ slug: 'elevenlabs/sound-effects-v3', usd: 0.06, verified: false }),
+});
 
 export class ProductionError extends Error {
   constructor(code, status = 400, detail = null) { super(code); this.code = code; this.status = status; this.detail = detail; }
@@ -75,12 +86,15 @@ export function ensureEpisodeFolders(workspace, project, production, now) {
 /**
  * Prices the app already knows: the saved Wiro catalog row of the factory image
  * model at 1K. Seedance clips have no Wiro catalog price in the app (null → the
- * design estimate, marked unverified).
+ * design estimate, marked unverified). Audio prices are the fixed Wiro rules above.
  */
 export function factoryUnitPrices(workspace) {
   const saved = workspace.setting('wiroModels');
   const entry = (Array.isArray(saved?.models) ? saved.models : []).find(model => model?.slug === FACTORY_IMAGE_SLUG);
-  return { imageUsd: wiroFixedPrice(entry?.prices, { resolution: FACTORY_IMAGE_RESOLUTION }), videoClipUsd: null };
+  return {
+    imageUsd: wiroFixedPrice(entry?.prices, { resolution: FACTORY_IMAGE_RESOLUTION }), videoClipUsd: null,
+    audio: { ttsUsdPerChar: FACTORY_AUDIO.narration.usdPerChar, musicUsd: FACTORY_AUDIO.music.usd, sfxMaxUsd: FACTORY_AUDIO.sfx.usd },
+  };
 }
 
 /** Whether Wiro keys are present (never their values). */

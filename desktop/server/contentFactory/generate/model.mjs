@@ -9,11 +9,15 @@
 // Approval { id, at, mode, phase, lines: [{ itemId, n, estimateUsd }], totalUsd, allowOverCap, capUsd }
 //
 // Item ids come from the plan: char:<characterId>, still:<sceneId>, video:<sceneId>,
-// audio:narration, audio:music. Every paid run is one attempt; an attempt runs only
-// when a recorded approval lists exactly (itemId, n) at the attempt's estimate.
+// and one audio item per Ses track (av/mix.mjs mixSlots): audio:vo-<scene> per
+// narration line, audio:sfx-<scene>-<n> per sound cue, audio:music for the bed.
+// Every paid run is one attempt; an attempt runs only when a recorded approval
+// lists exactly (itemId, n) at the attempt's estimate.
 
 import { createHash } from 'node:crypto';
 import { clipPrice, clipSeconds } from '../av/clips.mjs';
+import { mixSlots } from '../av/mix.mjs';
+import { audioPromptFor, sfxSeconds } from '../av/audio.mjs';
 
 export const PRODUCTION_VERSION = 1;
 export const PHASES = Object.freeze(['characters', 'stills', 'video', 'audio']);
@@ -84,8 +88,17 @@ export function planItems(plan) {
     // A clip covers the scene inside the model's limits; its price follows its seconds.
     if (ref && scene.kind === 'video') out.push({ id: `video:${ref}`, kind: 'video', ref, phase: 'video', label: ref, deps: [`still:${ref}`], seconds: clipSeconds(scene.durationSec) });
   }
-  if (scenes.some(scene => typeof scene?.narration === 'string' && scene.narration.trim())) out.push({ id: 'audio:narration', kind: 'audio', ref: 'narration', phase: 'audio', label: 'narration', deps: [] });
-  if (plan?.audio?.musicStyle) out.push({ id: 'audio:music', kind: 'audio', ref: 'music', phase: 'audio', label: 'music', deps: [] });
+  // Sound: one item per mix track, so a result lands on exactly one track. The text is what is sent (and, for narration, billed per character).
+  for (const slot of mixSlots(plan)) {
+    if (slot.role === 'music' && !slot.text) continue;
+    const id = `audio:${slot.id}`;
+    if (!isItemId(id) || out.some(item => item.id === id)) continue;
+    const prompt = audioPromptFor(plan, slot);
+    if (!prompt) continue;
+    const scene = slot.sceneId ? scenes.find(s => s?.id === slot.sceneId) : null;
+    out.push({ id, kind: 'audio', ref: slot.id, phase: 'audio', role: slot.role, sceneId: slot.sceneId, label: slot.role === 'music' ? 'music' : `${slot.sceneId} · ${slot.role === 'sfx' ? slot.name : 'narration'}`,
+      deps: [], prompt, ...(slot.role === 'narration' ? { chars: prompt.length } : {}), ...(slot.role === 'sfx' ? { seconds: sfxSeconds(scene?.durationSec) } : {}) });
+  }
   return out;
 }
 
@@ -94,7 +107,7 @@ export function planItems(plan) {
  * prices (null when unknown); unknown prices fall back to the design estimate and
  * are marked unverified ("≈ doğrulanmamış").
  */
-export function unitPrice(kind, prices = {}, seconds = null) {
+export function unitPrice(kind, prices = {}, seconds = null, audio = null) {
   if (kind === 'character' || kind === 'still') {
     const known = Number.isFinite(prices.imageUsd) && prices.imageUsd > 0;
     return { usd: known ? prices.imageUsd : DESIGN_PRICES.imageUsd, verified: known };
@@ -104,6 +117,21 @@ export function unitPrice(kind, prices = {}, seconds = null) {
     const base = known ? prices.videoClipUsd : DESIGN_PRICES.videoClipUsd;
     return { usd: Number.isFinite(seconds) && seconds > 0 ? clipPrice(base, seconds) : base, verified: known };
   }
+  if (kind === 'audio') return audioPrice(prices.audio, audio);
+  return { usd: null, verified: false };
+}
+
+/**
+ * Wiro audio prices (generate/store.mjs FACTORY_AUDIO): narration bills every
+ * prompt character (rounded up to $0.0001, never under-quoted), music is one
+ * request, a sound effect is quoted at its published upper bound (unverified).
+ */
+export function audioPrice(rules, item) {
+  const valid = value => Number.isFinite(value) && value > 0;
+  if (!rules || !item) return { usd: null, verified: false };
+  if (item.role === 'narration') return valid(rules.ttsUsdPerChar) && Number.isSafeInteger(item.chars) && item.chars > 0 ? { usd: Math.ceil(item.chars * rules.ttsUsdPerChar * 10000 - 1e-9) / 10000, verified: true } : { usd: null, verified: false };
+  if (item.role === 'music') return valid(rules.musicUsd) ? { usd: rules.musicUsd, verified: true } : { usd: null, verified: false };
+  if (item.role === 'sfx') return valid(rules.sfxMaxUsd) ? { usd: rules.sfxMaxUsd, verified: false } : { usd: null, verified: false };
   return { usd: null, verified: false };
 }
 
@@ -158,9 +186,11 @@ export function budgetView(production, capUsd) {
   return { capUsd: cap, spentUsd: round4(spent), inFlightUsd: round4(inFlight), pendingUsd: round4(pending), committedUsd: committed, spentApprox, sideUsd: round4(side) };
 }
 
-/** Kinds without an adapter (audio today) are listed, never quoted. */
+/** Kinds without an adapter (or without Wiro keys for audio) are listed, never quoted. */
 export const UNAVAILABLE_REASON = Object.freeze({
-  audio: { code: 'no_audio_path', tr: 'Uygulamada ses üretim yolu yok (Wiro TTS, müzik ve SFX bağlı değil); Ses adımında kendi dosyanı yükle ya da kütüphaneden seç. Ücretsiz.', en: 'The app has no audio generation path (Wiro TTS, music and SFX are not wired); upload your own file or pick one from the library in the Audio step. Free.' },
+  audio: { code: 'no_audio_path', tr: 'Ses üretim yolu bu oturumda yok; Ses adımında kendi dosyanı yükle ya da kütüphaneden seç. Ücretsiz.', en: 'The audio generation path is not available in this session; upload your own file or pick one from the library in the Audio step. Free.' },
+  audio_no_wiro: { code: 'no_wiro', tr: 'Ses üretimi için Wiro anahtarını ekle (Sağlayıcı anahtarları). Bu arada kendi dosyanı yükleyebilirsin.', en: 'Add your Wiro key (Provider keys) to generate audio. You can upload your own file meanwhile.' },
+  no_price: { code: 'no_price', tr: 'Bu kalemin fiyatı bilinmiyor; sepete girmez.', en: 'This item has no known price; it is not added to the cart.' },
   image: { code: 'no_image_path', tr: 'Görsel üretim yolu bu oturumda yok.', en: 'The image generation path is not available in this session.' },
   video: { code: 'no_video_path', tr: 'Video üretim yolu bu oturumda yok.', en: 'The video generation path is not available in this session.' },
 });
@@ -172,7 +202,7 @@ export const UNAVAILABLE_REASON = Object.freeze({
  * cart mode asks for everything needed and stepwise mode for the first phase with work.
  * Stepwise quotes never span two phases.
  */
-export function buildQuote({ plan, planGeneration = null, production, prices, paymentMode = 'cart', capUsd = null, available = {}, request = {} }) {
+export function buildQuote({ plan, planGeneration = null, production, prices, paymentMode = 'cart', capUsd = null, available = {}, reasons = {}, request = {} }) {
   const items = planItems(plan);
   const byId = new Map(items.map(item => [item.id, item]));
   const explicit = new Set((Array.isArray(request.items) ? request.items : []).filter(id => byId.has(id)));
@@ -186,13 +216,17 @@ export function buildQuote({ plan, planGeneration = null, production, prices, pa
   const wanted = items.filter(item => explicit.has(item.id) || phases?.includes(item.phase));
   const lines = [], skipped = [], unavailable = [];
   for (const item of wanted) {
-    if (!available[ADAPTER_OF[item.kind]]) { unavailable.push({ itemId: item.id, kind: item.kind, ...UNAVAILABLE_REASON[item.kind === 'audio' ? 'audio' : ADAPTER_OF[item.kind]] }); continue; }
+    const lane = ADAPTER_OF[item.kind];
+    if (!available[lane]) { unavailable.push({ itemId: item.id, kind: item.kind, ...UNAVAILABLE_REASON[reasons[lane] ?? (item.kind === 'audio' ? 'audio' : lane)] }); continue; }
     const need = needOf(item);
     const isExplicit = explicit.has(item.id);
     if (need === 'locked' || need === 'in_flight' || (need === 'done' && !isExplicit)) { skipped.push({ itemId: item.id, reason: need }); continue; }
-    const price = unitPrice(item.kind, prices, item.seconds ?? null);
+    const price = unitPrice(item.kind, prices, item.seconds ?? null, item);
+    if (!Number.isFinite(price.usd)) { unavailable.push({ itemId: item.id, kind: item.kind, ...UNAVAILABLE_REASON.no_price }); continue; }
     const state = production.items[item.id];
-    lines.push({ itemId: item.id, n: (state?.attempts?.length ?? 0) + 1, kind: item.kind, phase: item.phase, ref: item.ref, label: item.label, ...(item.seconds ? { seconds: item.seconds } : {}), estimateUsd: round4(price.usd), verified: price.verified, regenerate: !!selectedAttempt(state) });
+    lines.push({ itemId: item.id, n: (state?.attempts?.length ?? 0) + 1, kind: item.kind, phase: item.phase, ref: item.ref, label: item.label, ...(item.seconds ? { seconds: item.seconds } : {}),
+      ...(item.kind === 'audio' ? { role: item.role, prompt: item.prompt, ...(item.chars ? { chars: item.chars } : {}) } : {}),
+      estimateUsd: round4(price.usd), verified: price.verified, regenerate: !!selectedAttempt(state) });
   }
   let selectedLines = lines;
   let phase = null;
@@ -229,7 +263,9 @@ export function checkApproval({ quoteFor, lines, totalUsd, allowOverCap, payment
   for (const line of lines) {
     const priced = byId.get(line.itemId);
     if (!priced || priced.n !== line.n) return { ok: false, code: 'quote_changed', quote: fresh };
-    accepted.push({ ...priced, basePrompt: typeof line.prompt === 'string' && line.prompt.trim() ? line.prompt.trim().slice(0, 8000) : null });
+    // Audio is sent exactly as priced (narration bills per character): the server's text, never the client's.
+    const own = typeof line.prompt === 'string' && line.prompt.trim() ? line.prompt.trim().slice(0, 8000) : null;
+    accepted.push({ ...priced, basePrompt: priced.kind === 'audio' ? priced.prompt : own });
   }
   if (paymentMode === 'stepwise' && new Set(accepted.map(line => line.phase)).size > 1) return { ok: false, code: 'stepwise_one_phase', quote: fresh };
   const total = sum(accepted.map(line => line.estimateUsd));

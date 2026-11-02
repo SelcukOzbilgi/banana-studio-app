@@ -1,27 +1,57 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { AlertTriangle, Copy, FolderOpen, Info, Music, Mic, RefreshCw, Upload, Volume2, Waves, X } from 'lucide-react';
+import { AlertTriangle, Copy, FolderOpen, Info, Music, Mic, RefreshCw, ShoppingCart, Sparkles, Upload, Volume2, Waves, X } from 'lucide-react';
+import { postNativeAction } from '../../../desktop/shared/nativeBridge';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
-import { t, type MessageKey } from '../../lib/contentFactory/i18n';
+import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import type { EpisodePlan } from '../../lib/contentFactory/planReview';
 import { AUDIO_ACCEPT, gainDb, soundProgress, tracksOfRole, type LibraryFile, type MixTrack, type SettingsPatch, type TrackRole } from '../../lib/contentFactory/mix';
+import { audioBlocker, audioToGenerate, isBusy, itemById, itemState, itemsOfKind, latestAttempt, shownAttempt, type ProductionItem } from '../../lib/contentFactory/production';
 import { Badge, BlockerHint, CARD_CLASS, LABEL_CLASS } from './ui';
+import { ItemStatus } from './FramesStep';
+import { retryItem, type CartController, type ProductionController } from './useProduction';
 import type { MixController } from './useMix';
 
 interface AudioStepProps {
   language: FactoryLanguage;
+  projectId: string | null;
   plan: EpisodePlan | null;
   mix: MixController;
+  production: ProductionController;
+  cart: CartController;
   onGoPlan: () => void;
 }
 
 const ROLE_ICON: Record<TrackRole, React.ReactNode> = { narration: <Mic size={13} />, sfx: <Waves size={13} />, music: <Music size={13} /> };
+const priceText = (language: FactoryLanguage, quote: { usd: number | null; verified: boolean } | undefined) =>
+  quote?.usd == null ? '' : `${quote.verified ? '' : '≈ '}${formatUsd(language, quote.usd)}`;
 
-/** Fork: step 5 "Ses" (10 §3). The app has no audio generation path, so every
- * track is the user's own file: uploaded into the library or picked from it.
- * Volume, ducking and timing per track map onto the HyperFrames timeline
- * audio[] fields; the animatic plays them. Free: nothing here is paid. */
-export function AudioStep({ language, plan, mix, onGoPlan }: AudioStepProps) {
+/** Fork: step 5 "Ses" (10 §3). Each track is generated on Wiro (Eleven v4
+ * narration, Lyria 3 music, Sound Effects v3 cues: paid, through the cart like
+ * stills and clips) or is the user's own file, uploaded into the library or
+ * picked from it (free). A picked file wins over the generated sound. Volume,
+ * ducking and timing per track map onto the HyperFrames timeline audio[]
+ * fields; the animatic plays them. */
+export function AudioStep({ language, projectId, plan, mix, production, cart, onGoPlan }: AudioStepProps) {
   const view = mix.view;
+  const pview = production.view;
+  const mode = pview?.paymentMode ?? 'cart';
+  const audioExtras = [...cart.extras.keys()].filter(id => id.startsWith('audio:'));
+  const toGenerate = audioToGenerate(pview);
+  const blocker = audioBlocker(pview, !!plan, mode === 'cart' ? audioExtras.length : 0);
+  const blockerFix = blocker === 'no_plan' ? onGoPlan : blocker === 'no_wiro' ? () => postNativeAction('keys') : null;
+  const extrasUsd = audioExtras.filter(id => !toGenerate.items.some(item => item.id === id)).reduce((sum, id) => sum + (itemById(pview, id)?.quote?.usd ?? 0), 0);
+  const cartTotal = Math.round((toGenerate.totalUsd + extrasUsd) * 10000) / 10000;
+  const cartApprox = toGenerate.approximate || audioExtras.some(id => !itemById(pview, id)?.quote?.verified);
+  const paused = itemsOfKind(pview, 'audio').filter(item => latestAttempt(item)?.status === 'paused_budget');
+  const pausedTotal = paused.reduce((sum, item) => sum + (latestAttempt(item)?.estimateUsd ?? 0), 0);
+  const canGenerate = !!pview?.wiroConfigured && !!pview.available.audio;
+  const openCart = () => void cart.open({ phases: ['audio'], items: mode === 'cart' ? audioExtras : [] });
+  /** Sepet: toggles the track in the cart; Adım adım: opens the dialog for this one track. */
+  const request = (item: ProductionItem | undefined) => {
+    if (!item) return;
+    if (mode === 'cart') { if (cart.extras.has(item.id)) cart.removeExtra(item.id); else cart.addExtra(item.id, null); return; }
+    void cart.open({ items: [item.id], phases: [] });
+  };
   const uploadRef = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
   if (!plan) return <div className="grid min-h-[240px] place-items-center rounded-2xl border border-dashed border-white/[0.09] bg-[#0f141b] p-8 text-center">
@@ -47,20 +77,46 @@ export function AudioStep({ language, plan, mix, onGoPlan }: AudioStepProps) {
         <p className="mt-1 max-w-[640px] text-[12px] leading-relaxed text-gray-400">{t(language, 'audio.lead')}</p>
         <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] text-gray-500">
           <span className="tabular-nums">{t(language, 'audio.progress', { ready: progress.ready, total: progress.total })}</span>
-          <Badge tone="free">{t(language, 'audio.free')}</Badge>
+          <Badge tone="info">{t(language, mode === 'cart' ? 'frames.mode.cart' : 'frames.mode.stepwise')}</Badge>
+          <Badge tone="free">{t(language, 'audio.uploadFree')}</Badge>
           {view && <Badge tone="info">{t(language, 'audio.lang', { lang: view.language.toUpperCase() })}</Badge>}
         </p>
       </div>
+      <div className="flex flex-col items-end gap-1.5">
+        <button type="button" onClick={openCart} disabled={!!blocker} title={blocker ? t(language, `audio.blocker.${blocker}` as MessageKey) : undefined}
+          className="flex h-10 items-center gap-1.5 rounded-xl bg-lime-300 px-4 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:bg-gray-800/80 disabled:text-gray-500">
+          <ShoppingCart size={15} />{t(language, 'audio.approve', { total: `${cartApprox ? '≈ ' : ''}${formatUsd(language, cartTotal)}` })}
+        </button>
+        {blocker && <BlockerHint text={t(language, `audio.blocker.${blocker}` as MessageKey)} onFix={blockerFix} />}
+      </div>
     </header>
+
+    {(production.error) && <p role="alert" className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-3 py-2 text-[11.5px] text-amber-200"><AlertTriangle size={13} />{production.error}
+      <button type="button" onClick={production.refresh} className="ml-auto flex items-center gap-1 text-violet-300 hover:text-violet-200"><RefreshCw size={11} />{t(language, 'preview.retry')}</button></p>}
+    {production.notice && <p role="status" className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-[11.5px] text-gray-300">{production.notice}
+      <button type="button" onClick={production.dismissNotice} aria-label={t(language, 'frames.close')} className="ml-auto text-gray-500 hover:text-gray-200"><X size={12} /></button></p>}
+    {paused.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-[11.5px] text-amber-200">
+      <AlertTriangle size={13} />{t(language, 'cart.resumeBody', { count: paused.length })}
+      <button type="button" onClick={() => cart.openResume(paused.map(item => item.id), Math.round(pausedTotal * 10000) / 10000)} className="ml-auto rounded-md border border-amber-300/30 px-2 py-0.5 hover:bg-amber-500/10">{t(language, 'cart.resume', { total: formatUsd(language, pausedTotal) })}</button>
+    </div>}
 
     {mix.error && <p role="alert" className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-3 py-2 text-[11.5px] text-amber-200"><AlertTriangle size={13} />{mix.error}
       <button type="button" onClick={mix.refresh} className="ml-auto flex items-center gap-1 text-violet-300 hover:text-violet-200"><RefreshCw size={11} />{t(language, 'preview.retry')}</button>
       <button type="button" onClick={mix.dismissError} aria-label={t(language, 'frames.close')} className="text-amber-300/70 hover:text-amber-100"><X size={12} /></button></p>}
 
-    <div role="note" className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2.5 text-[11.5px] leading-relaxed text-gray-400">
-      <Info size={14} className="mt-0.5 shrink-0 text-violet-300" />
-      <span><span className="font-semibold text-gray-200">{t(language, 'audio.noGeneration')}</span> {view ? view.generation.reason[language] : t(language, 'audio.noGenerationBody')}</span>
-    </div>
+    <p role="note" className="flex items-start gap-2 text-[11.5px] leading-relaxed text-gray-400">
+      <Info size={13} className="mt-0.5 shrink-0 text-violet-300" />
+      <span><span className="font-semibold text-gray-200">{t(language, 'audio.generationTitle')}</span> {view ? view.generation.reason[language] : t(language, 'audio.generationBody')}</span>
+    </p>
+
+    {view && (view.voices?.length ?? 0) > 0 && tracksOfRole(view, 'narration').length > 0 && <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+      <label htmlFor="cf-voice" className="flex items-center gap-1.5 text-gray-300"><Mic size={13} className="text-violet-300" />{t(language, 'audio.voice')}</label>
+      <select id="cf-voice" value={view.voice ?? 'brian'} onChange={event => void mix.change({ op: 'voice', voice: event.target.value })}
+        className="h-7 rounded-md border border-white/10 bg-black/30 px-1.5 text-[11px] capitalize text-gray-200 outline-none focus:border-violet-400/40">
+        {view.voices!.map(voice => <option key={voice} value={voice}>{voice}</option>)}
+      </select>
+      <span className="text-[10.5px] text-gray-500">{t(language, 'audio.voiceHint')}</span>
+    </div>}
 
     <section aria-labelledby="cf-library" className={`${CARD_CLASS} space-y-2 p-3`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -96,6 +152,9 @@ export function AudioStep({ language, plan, mix, onGoPlan }: AudioStepProps) {
         {!view ? <p className="text-[11px] text-gray-600">{loadingReason}</p>
           : tracks.length === 0 ? <p className="text-[11px] text-gray-600">{t(language, `audio.none.${role}` as MessageKey)}</p>
           : <ul className="space-y-2">{tracks.map(track => <li key={track.id}><TrackRow language={language} track={track} files={files} busy={mix.busy}
+            item={itemById(pview, track.itemId ?? `audio:${track.id}`)} mode={mode} canGenerate={canGenerate} inCart={cart.extras.has(track.itemId ?? `audio:${track.id}`)}
+            onRequest={item => request(item)} onCancel={item => void production.cancel(item.id)}
+            onRetry={item => { if (projectId) void retryItem(projectId, item.id, language, cart, production); }}
             onChange={settings => void mix.change({ op: 'track', trackId: track.id, settings })}
             onSource={file => void mix.change(file ? { op: 'source', trackId: track.id, storagePath: file.storagePath, name: file.name } : { op: 'clearSource', trackId: track.id })}
             onUpload={list => void mix.upload(list, track.id)} /></li>)}</ul>}
@@ -103,6 +162,7 @@ export function AudioStep({ language, plan, mix, onGoPlan }: AudioStepProps) {
     })}
 
     <footer className="space-y-1 border-t border-white/[0.07] pt-3 text-[11px] text-gray-500">
+      <p>{t(language, 'audio.footerPrice')}</p>
       <p>{t(language, 'audio.footerPreview')}</p>
       <p>{t(language, 'audio.footerRights')}</p>
     </footer>
@@ -124,18 +184,35 @@ interface TrackRowProps {
   track: MixTrack;
   files: LibraryFile[];
   busy: boolean;
+  /** The track's paid production item (audio:<trackId>). */
+  item: ProductionItem | undefined;
+  mode: 'cart' | 'stepwise';
+  canGenerate: boolean;
+  inCart: boolean;
+  onRequest: (item: ProductionItem) => void;
+  onCancel: (item: ProductionItem) => void;
+  onRetry: (item: ProductionItem) => void;
   onChange: (settings: SettingsPatch) => void;
   onSource: (file: LibraryFile | null) => void;
   onUpload: (files: File[]) => void;
 }
 
-/** One track: its file (library or upload), on/off, volume, ducking, timing and fades. */
-function TrackRow({ language, track, files, busy, onChange, onSource, onUpload }: TrackRowProps) {
+/** One track: generate it on Wiro, or its file (library or upload); on/off, volume, ducking, timing and fades. */
+function TrackRow({ language, track, files, busy, item, mode, canGenerate, inCart, onRequest, onCancel, onRetry, onChange, onSource, onUpload }: TrackRowProps) {
   const id = useId();
   const uploadRef = useRef<HTMLInputElement>(null);
   const s = track.settings;
   const sceneTiming = track.role !== 'music';
   const sourceMissing = s.source?.missing;
+  const state = itemState(item);
+  const working = isBusy(item);
+  const shown = shownAttempt(item);
+  const price = priceText(language, item?.quote);
+  const button = 'flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-50';
+  const generateLabel = mode === 'cart' && inCart ? t(language, 'frames.inCart') : mode === 'cart' ? t(language, 'frames.addToCart', { price })
+    : t(language, shown ? 'audio.regenerate' : 'audio.generate', { price });
+  const detail = track.role === 'narration' && item?.chars ? t(language, 'audio.chars', { chars: item.chars })
+    : track.role === 'sfx' && item?.seconds ? formatSeconds(language, item.seconds) : track.role === 'music' ? t(language, 'audio.music30') : null;
   return <article className={`${CARD_CLASS} space-y-2 p-3 ${s.enabled ? '' : 'opacity-70'}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
@@ -149,11 +226,33 @@ function TrackRow({ language, track, files, busy, onChange, onSource, onUpload }
       <label className="flex items-center gap-1.5 text-[11px] text-gray-400"><input type="checkbox" checked={s.enabled} onChange={event => onChange({ enabled: event.target.checked })} className="accent-lime-300" />{t(language, 'audio.enabled')}</label>
     </div>
 
+    {item && <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.05] bg-black/15 px-2 py-1.5">
+      <Sparkles size={12} className="shrink-0 text-violet-300" />
+      <span className="text-[10.5px] font-semibold text-gray-300">{t(language, 'audio.generated')}</span>
+      <span className="text-[10.5px] text-gray-500">{t(language, `frames.state.${state}` as MessageKey)}</span>
+      {detail && <span className="text-[10.5px] tabular-nums text-gray-500">· {detail}</span>}
+      {item.quote && !item.quote.verified && <span className="text-[10.5px] text-amber-300/80">· {t(language, 'audio.unverified')}</span>}
+      {track.generated?.url && <PlayButton url={track.generated.url} language={language} />}
+      <span className="ml-auto flex flex-wrap items-center gap-1.5">
+        {latestAttempt(item)?.status === 'queued' || latestAttempt(item)?.status === 'paused_budget'
+          ? <button type="button" onClick={() => onCancel(item)} className={`${button} border-white/10 text-gray-300 hover:bg-white/[0.05]`}><X size={11} />{t(language, 'frames.cancel')}</button> : null}
+        {state === 'failed' && <button type="button" onClick={() => onRetry(item)} disabled={!canGenerate} className={`${button} border-violet-400/30 text-violet-200 hover:bg-violet-500/10`}><RefreshCw size={11} />{t(language, 'frames.retry')}</button>}
+        {!working && state !== 'failed' && item.quote?.usd != null && <button type="button" onClick={() => onRequest(item)} disabled={!canGenerate}
+          className={`${button} ${inCart ? 'border-lime-300/40 bg-lime-300/10 text-lime-200' : 'border-violet-400/30 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20'}`}>
+          {inCart ? <ShoppingCart size={11} /> : <Sparkles size={11} />}{generateLabel}
+        </button>}
+      </span>
+      <div className="basis-full"><ItemStatus language={language} item={item} /></div>
+      {track.generated && !s.source && <p className="basis-full text-[10.5px] text-lime-200/80">{t(language, 'audio.generatedPlaying', { n: track.generated.n })}</p>}
+      {track.generated && s.source && !sourceMissing && <p className="flex basis-full flex-wrap items-center gap-1.5 text-[10.5px] text-gray-500">{t(language, 'audio.libraryOverrides')}
+        <button type="button" onClick={() => onSource(null)} className="text-violet-300 hover:text-violet-200">{t(language, 'audio.useGenerated')}</button></p>}
+    </div>}
+
     <div className="flex flex-wrap items-center gap-1.5">
       <label htmlFor={`${id}-file`} className="text-[10.5px] text-gray-500">{t(language, 'audio.file')}</label>
       <select id={`${id}-file`} value={s.source?.storagePath ?? ''} onChange={event => onSource(files.find(file => file.storagePath === event.target.value) ?? null)}
         className="h-7 min-w-0 max-w-[260px] flex-1 rounded-md border border-white/10 bg-black/30 px-1.5 text-[11px] text-gray-200 outline-none focus:border-violet-400/40">
-        <option value="">{t(language, 'audio.noFile')}</option>
+        <option value="">{t(language, track.generated ? 'audio.generatedOption' : 'audio.noFile')}</option>
         {s.source && !files.some(file => file.storagePath === s.source!.storagePath) && <option value={s.source.storagePath}>{s.source.name}</option>}
         {files.map(file => <option key={file.storagePath} value={file.storagePath}>{file.name}</option>)}
       </select>
@@ -163,7 +262,7 @@ function TrackRow({ language, track, files, busy, onChange, onSource, onUpload }
       {busy && <span className="text-[10.5px] text-gray-500">{t(language, 'audio.uploading')}</span>}
       {s.source?.url && !sourceMissing && <PlayButton url={s.source.url} language={language} />}
       {sourceMissing && <span className="text-[10.5px] text-amber-300">{t(language, 'audio.missing')}</span>}
-      {!s.source && <span className="text-[10.5px] text-gray-500">{t(language, track.role === 'sfx' ? 'audio.cueOnly' : 'audio.silent')}</span>}
+      {!s.source && !track.generated && <span className="text-[10.5px] text-gray-500">{t(language, track.role === 'sfx' ? 'audio.cueOnly' : 'audio.silent')}</span>}
     </div>
 
     <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-4">

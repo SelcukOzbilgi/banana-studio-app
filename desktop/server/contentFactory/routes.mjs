@@ -25,7 +25,7 @@ import { onProjectDeleted } from './projects.mjs';
 import { enhanceTopic } from './topicEnhance.mjs';
 import { composePreviewDraft } from './previewDraft.mjs';
 import { selectedStillFiles } from './generate/store.mjs';
-import { mixFileResolver, selectedClipFiles } from './av/store.mjs';
+import { generatedAudioKeys, mixFileResolver, selectedClipFiles } from './av/store.mjs';
 import { createMixRoutes } from './av/routes.mjs';
 
 const PROVIDER_BY_MODEL = { 'anthropic/claude-opus-5.5': 'claude', 'gemini-3.8-flash': 'gemini' };
@@ -360,7 +360,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     if (!project.planState?.plan) return reject(409, 'no_plan');
     try {
       const result = composePreviewDraft({ project, dataDir: preview.dataDir, runtimeScriptPath: preview.runtimeScriptPath(), previews: preview.previews, stills: selectedStillFiles(workspace, project),
-        clips: selectedClipFiles(workspace, project), mix: project.mix ?? null, audioFileOf: mixFileResolver(workspace) });
+        clips: selectedClipFiles(workspace, project), mix: project.mix ?? null, audioFileOf: mixFileResolver(workspace), generatedAudio: generatedAudioKeys(workspace, project) });
       log(`[content-factory] preview status=done scenes=${result.sceneCount}`);
       // The run id is stable per project; the query only makes the player reload a recomposed draft.
       return res.status(200).json({ preview: { ...result, url: `${result.url}?v=${clock.now()}`, planRevision: project.planState.planRevision ?? null } });
