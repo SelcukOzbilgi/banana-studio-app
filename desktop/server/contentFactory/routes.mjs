@@ -46,7 +46,7 @@ export function estimatePlanRunUsd(project, mode, { critic = true, characters = 
   const state = project.planState;
   const onSaved = mode === 'critique' || mode === 'revise';
   const sizes = planCallSizes({
-    format: onSaved ? planStateFormat(state) : projectFormat(project), topic: project.topic, lang: state?.lang ?? 'tr',
+    format: onSaved ? planStateFormat(state) : projectFormat(project), topic: project.topic, lang: LANGS.has(project.outputLang) ? project.outputLang : state?.lang ?? 'tr',
     series: { title: project.seriesTitle, episodeNumber: project.episodeNumber }, characters, plan: onSaved ? state?.plan : undefined, instruction,
   });
   if (!sizes) return null;
@@ -92,6 +92,11 @@ const planErrorBody = error => error instanceof PlanError
 /** Which provider the contentFactory badge slot points at (default Claude). */
 export const factoryProvider = workspace => PROVIDER_BY_MODEL[readEnhanceTextModels(workspace.setting('enhanceTextModels'), workspace.setting(CONTENT_FACTORY_MODEL_KEY)).contentFactory] ?? 'claude';
 const factoryLanguage = (workspace, requested) => LANGS.has(requested) ? requested : LANGS.has(workspace.setting('contentFactorySettings')?.language) ? workspace.setting('contentFactorySettings').language : 'tr';
+/**
+ * Language of the generated text (plan, critique, revise, Enhance): the episode's own
+ * "Çıktı dili", else the panel language. Messages and errors stay in the panel language.
+ */
+export const outputLanguage = (project, uiLang, requested) => LANGS.has(requested) ? requested : LANGS.has(project?.outputLang) ? project.outputLang : uiLang;
 
 /**
  * @param {{
@@ -166,7 +171,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try {
       if (run.mode === 'critique') {
         const state = project.planState;
-        const result = await critiquePlan({ format: planStateFormat(state), plan: state.plan, provider: run.provider, lang: run.lang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
+        const result = await critiquePlan({ format: planStateFormat(state), plan: state.plan, provider: run.provider, lang: run.outputLang, videoScenes: reviewVideoScenes(state.plan), signal: run.abort.signal }, { ...tracked(run, deps), clock });
         if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
         try {
           const saved = saveCritique(workspace, project.id, result, state.planRevision);
@@ -178,7 +183,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
       } else if (run.mode === 'revise') {
         const state = project.planState;
         const result = await reviseWithInstruction({
-          format: planStateFormat(state), plan: state.plan, instruction: run.instruction, provider: run.provider, critic: run.critic, lang: run.lang,
+          format: planStateFormat(state), plan: state.plan, instruction: run.instruction, provider: run.provider, critic: run.critic, lang: run.outputLang,
           videoScenes: reviewVideoScenes(state.plan), characters: seriesCharacters(workspace, project), signal: run.abort.signal,
         }, { ...tracked(run, deps), clock });
         if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
@@ -193,7 +198,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
         run.warnings = result.warnings;
       } else {
         const result = await generatePlan({
-          format: projectFormat(project), topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
+          format: projectFormat(project), topic: project.topic, provider: run.provider, critic: run.critic, lang: run.outputLang,
           series: { title: project.seriesTitle, episodeNumber: project.episodeNumber },
           characters: seriesCharacters(workspace, project), signal: run.abort.signal,
         }, { ...tracked(run, deps), clock });
@@ -267,7 +272,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
       if (quote.overBudget) return res.status(402).json({ error: routeError('over_budget')[lang], code: 'over_budget', messages: routeError('over_budget'), estimateUsd, quote });
     }
     const run = {
-      runId: `${project.id}:${clock.now()}`, mode, status: 'running', stage: null, lang,
+      runId: `${project.id}:${clock.now()}`, mode, status: 'running', stage: null, lang, outputLang: outputLanguage(project, lang),
       provider, critic, estimateUsd, usd: 0, unpricedCalls: 0, instruction,
       startedAt: clock.now(), steps: [], abort: new AbortController(),
     };
@@ -313,7 +318,9 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try {
       const result = await enhanceTopic({
         // A draft with its own style is enhanced against that style, not the preset.
-        topic: req.body?.topic, previousSuggestion: req.body?.previousSuggestion, instruction: req.body?.instruction, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider, lang,
+        topic: req.body?.topic, previousSuggestion: req.body?.previousSuggestion, instruction: req.body?.instruction, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider,
+        // The panel sends the draft's current choice (it may not be saved yet); invalid values fall back.
+        lang: outputLanguage(project, lang, req.body?.outputLang),
         characters: project ? seriesCharacters(workspace, project) : [], signal: abort.signal,
       }, ((deps) => Object.fromEntries(Object.entries(deps).map(([key, fn]) => [key, request => { sent = true; return fn(request); }])))(buildRunners(req)));
       const label = `Content Factory · topic: ${result.originalTopic}`;

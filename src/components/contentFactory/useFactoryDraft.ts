@@ -123,7 +123,7 @@ export function useFactoryDraft() {
     const base = defaultDraftFields();
     const previous = projectRef.current;
     setProject(null); setSeriesForNew(seriesId); setSaveState('idle'); setError(null); setShowIssues(false); setFocusProject(null);
-    setFields(seriesId && previous ? { ...base, seriesTitle: previous.seriesTitle, formatId: previous.formatId, styleMode: previous.styleMode, durationSec: previous.durationSec, budgetCapUsd: previous.budgetCapUsd, planner: { ...previous.planner }, paymentMode: previous.paymentMode } : base);
+    setFields(seriesId && previous ? { ...base, seriesTitle: previous.seriesTitle, formatId: previous.formatId, styleMode: previous.styleMode, durationSec: previous.durationSec, budgetCapUsd: previous.budgetCapUsd, planner: { ...previous.planner }, paymentMode: previous.paymentMode, outputLang: previous.outputLang ?? null } : base);
   }, [save]);
 
   /** Drops local edits and reads the stored version (after a conflict). */

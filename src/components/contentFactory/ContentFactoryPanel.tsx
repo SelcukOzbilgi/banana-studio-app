@@ -5,7 +5,7 @@ import {
   closeContentFactory, getFactoryUiState, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
 } from '../../services/contentFactoryService';
 import { draftFormatCard } from '../../lib/contentFactory/styles';
-import { STYLE_DRAFT_MODES, episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
+import { STYLE_DRAFT_MODES, effectiveOutputLang, episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
 import { readStripCollapsed, writeStripCollapsed } from '../../lib/contentFactory/sceneStrip';
 import { FACTORY_LANGUAGES, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
@@ -80,7 +80,8 @@ export default function ContentFactoryPanel() {
   const planState = draft.project?.planState ?? null;
   const planRun = usePlanRun(projectId, language, run => { if (run.status === 'done') void draft.refreshProject(); });
   const editor = usePlanEditor(projectId, planState, draft.setPlanState, planRun.run?.status === 'running');
-  const enhance = useTopicEnhance({ language, topic: draft.fields.topic, formatId: draft.fields.formatId, projectId, onChange: draft.edit });
+  const outputLang = effectiveOutputLang(draft.fields, language);
+  const enhance = useTopicEnhance({ language, outputLang, topic: draft.fields.topic, formatId: draft.fields.formatId, projectId, onChange: draft.edit });
   const prices = useUnitPrices();
   const provider = useFactoryProvider();
   const planCost = editor.plan ? estimatePlanCost(editor.plan, prices, draft.fields.budgetCapUsd) : null;
@@ -174,16 +175,19 @@ export default function ContentFactoryPanel() {
     if (!window.confirm(approvedJobs ? `${t(language, 'plan.regenerateBusy', { count: approvedJobs })}\n\n${t(language, 'plan.revise.confirm')}` : t(language, 'plan.revise.confirm'))) return false;
     setPlanEditError(null);
     if (!await editor.flush()) { setPlanEditError(t(language, 'plan.saveFirst')); return false; }
+    // A just-changed output language must be stored before the run reads it.
+    if (draft.dirty && !await draft.save()) return false;
     return planRun.start(projectId, 'revise', instruction.trim());
-  }, [projectId, running, planState, production.view, language, editor, planRun]);
+  }, [projectId, running, planState, production.view, language, editor, planRun, draft]);
   const runCritic = useCallback(() => {
     if (!projectId || running) return;
     void (async () => {
       setPlanEditError(null);
       if (!await editor.flush()) { setPlanEditError(t(language, 'plan.saveFirst')); return; }
+      if (draft.dirty && !await draft.save()) return;
       await planRun.start(projectId, 'critique');
     })();
-  }, [projectId, running, planRun, editor, language]);
+  }, [projectId, running, planRun, editor, language, draft]);
   // Kareler and Video edit the plan too (looks, prompts, still/clip): they show whether that edit is saved.
   const planEditNote = editor.locked ? t(language, 'plan.editState.locked')
     : editor.saveState === 'saving' ? t(language, 'plan.editState.saving')
@@ -333,7 +337,7 @@ export default function ContentFactoryPanel() {
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>
-                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} onFixTopic={fixTopic} projectId={projectId} />
+                  <SetupStep language={language} fields={draft.fields} onChange={draft.edit} showIssues={draft.showIssues} topicRef={topicRef} enhance={enhance} onFixTopic={fixTopic} projectId={projectId} planLang={planState?.plan ? (planState.plan.language === 'en' ? 'en' : 'tr') : null} />
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
                     <span className={`text-[11px] ${provider === 'gemini' ? 'text-amber-300/80' : 'text-gray-500'}`}>{t(language, provider === 'gemini' ? 'setup.footerPaid' : 'setup.footer')}</span>
                     <div className="flex items-center gap-2">
@@ -351,7 +355,7 @@ export default function ContentFactoryPanel() {
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
                     onCreatePlan={() => void createPlan()} onRunCritic={runCritic} onRevisePlan={revisePlan} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
-                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} />
+                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} outputLang={outputLang} onOutputLang={value => draft.edit({ outputLang: value })} />
                   : viewing === 'frames'
                     ? <FramesStep language={language} projectId={projectId} plan={editor.plan} production={production} cart={cart} onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} />
                     : viewing === 'video'

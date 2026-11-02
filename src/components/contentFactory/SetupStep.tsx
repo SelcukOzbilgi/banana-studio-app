@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
-import { DURATIONS, LIMITS, PAYMENT_MODES, STYLE_MODES, usesDraftStyle, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
+import { DURATIONS, LIMITS, OUTPUT_LANGS, PAYMENT_MODES, STYLE_MODES, effectiveOutputLang, usesDraftStyle, type DraftFields, type DraftPatch, type DurationSec, type OutputLang, type StyleMode } from '../../lib/contentFactory/project';
 import { draftFormatCard, type CustomStyle } from '../../lib/contentFactory/styles';
 import { MyStylesMenu, ReelPanel, sourceKey, StyleEditor, SuggestPanel, presetStyle, useSavedStyles, useStyleStatus, type SavedStylesController } from './StyleModes';
 import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
@@ -22,11 +22,26 @@ interface SetupStepProps {
   onFixTopic?: () => void;
   /** Saved draft id (budget check of the paid reel lookup); null before the first save. */
   projectId?: string | null;
+  /** Language of the saved plan (null before one exists): a changed output language shows when it applies. */
+  planLang?: OutputLang | null;
+}
+
+/** "Çıktı dili": the language the plan text is written in, per episode (production prompts stay English). */
+export function OutputLangField({ language, value, planLang = null, onChange }: { language: FactoryLanguage; value: OutputLang; planLang?: OutputLang | null; onChange: (value: OutputLang) => void }) {
+  const label = t(language, 'setup.outputLang');
+  return <div className="flex flex-col items-end gap-1">
+    <div className="flex items-center gap-2" title={t(language, 'setup.outputLangHint')}>
+      <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-500">{label}</span>
+      <Segmented size="sm" label={label} value={value} onChange={onChange} options={OUTPUT_LANGS.map(lang => ({ value: lang, label: lang.toUpperCase() }))} />
+    </div>
+    {planLang && planLang !== value && <p role="status" className="max-w-[40ch] text-right text-[10.5px] leading-snug text-amber-200/90">
+      {t(language, 'setup.outputLangPending', { plan: t(language, planLang === 'en' ? 'lang.en' : 'lang.tr'), next: t(language, value === 'en' ? 'lang.en' : 'lang.tr') })}</p>}
+  </div>;
 }
 
 /** Fork: step 1 of Content Factory (10 §2.2): the style explains itself, then
  * topic, length, budget, who writes the plan, critic and payment mode. */
-export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance, onFixTopic, projectId = null }: SetupStepProps) {
+export function SetupStep({ language, fields, onChange, showIssues, topicRef, enhance, onFixTopic, projectId = null, planLang = null }: SetupStepProps) {
   const id = useId();
   const provider = useFactoryProvider();
   const format = findFormat(fields.formatId) ?? null;
@@ -104,7 +119,10 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
     </section>
 
     <section>
-      <label htmlFor={`${id}-topic`} className={`${LABEL_CLASS} block`}>{t(language, 'setup.topic')}</label>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <label htmlFor={`${id}-topic`} className={`${LABEL_CLASS} block`}>{t(language, 'setup.topic')}</label>
+        <OutputLangField language={language} value={effectiveOutputLang(fields, language)} planLang={planLang} onChange={outputLang => onChange({ outputLang })} />
+      </div>
       <div className={`rounded-2xl border bg-black/20 px-3 pb-2 pt-2.5 transition-colors focus-within:bg-black/30 ${topicMissing ? 'border-amber-400/40' : 'border-violet-400/25 focus-within:border-violet-400/45'}`}>
         <textarea id={`${id}-topic`} ref={topicRef} value={fields.topic} rows={3} maxLength={LIMITS.topic}
           aria-invalid={topicMissing || undefined} aria-describedby={topicMissing ? `${id}-topic-error` : undefined}

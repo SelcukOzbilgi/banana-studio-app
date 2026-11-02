@@ -8,6 +8,8 @@ import {
   type CritiqueFinding, type EpisodePlan, type PlanCharacter, type PlanRunView, type PlanScene, type PlanState, type SceneKind, type UnitPrices,
 } from '../../lib/contentFactory/planReview';
 import { CostMeter } from './CostMeter';
+import { OutputLangField } from './SetupStep';
+import type { OutputLang } from '../../lib/contentFactory/project';
 import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import type { PlanSaveState } from './usePlanFlow';
 
@@ -96,6 +98,9 @@ export interface PlanStepProps {
   prices: UnitPrices;
   /** Provider the next plan run uses (the Content Factory badge). */
   provider: 'claude' | 'gemini';
+  /** The episode's "Çıktı dili" (the next plan or revision is written in it). */
+  outputLang: OutputLang;
+  onOutputLang: (value: OutputLang) => void;
 }
 
 /** Fork: step 2, the plan (10 §2.3–2.4): progress while it is written, then the review. */
@@ -188,6 +193,7 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
         </div>
         <div className="flex flex-col items-end gap-2">
           <Switch checked={props.critic} onChange={props.onCritic} label={t(language, 'review.criticToggle')} description={t(language, 'review.criticToggleHint')} />
+          <OutputLangField language={language} value={props.outputLang} planLang={plan.language === 'en' ? 'en' : 'tr'} onChange={props.onOutputLang} />
           <button type="button" onClick={() => props.onCreatePlan()} disabled={busy || !props.canCreate} title={props.createBlocker ?? undefined}
             className="flex h-8 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[11.5px] text-gray-300 hover:bg-white/[0.05] disabled:opacity-50"><RefreshCw size={13} />{t(language, 'plan.regenerate')}</button>
           {!busy && <BlockerHint text={props.createBlocker} onFix={props.onFixBlocker} />}

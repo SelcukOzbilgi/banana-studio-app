@@ -12,6 +12,8 @@ export const STYLE_MODES = ['preset', 'custom', 'suggest', 'reel', 'free'] as co
 export const PLAN_STRATEGIES = ['single', 'compare', 'merge'] as const;
 export const PAYMENT_MODES = ['cart', 'stepwise'] as const;
 export const DURATIONS = [15, 30, 45, 60] as const;
+/** Language of the generated plan text (titles, captions, narration); production prompts stay English. */
+export const OUTPUT_LANGS = ['tr', 'en'] as const;
 /** Quick picks only; any valid amount is accepted (see budget.ts). */
 export const BUDGET_CAPS = BUDGET_QUICK_PICKS;
 export const FACTORY_STEPS = ['setup', 'plan', 'frames', 'video', 'audio', 'montage', 'done'] as const;
@@ -20,6 +22,7 @@ export type StyleMode = typeof STYLE_MODES[number];
 export type PlanStrategy = typeof PLAN_STRATEGIES[number];
 export type PaymentMode = typeof PAYMENT_MODES[number];
 export type DurationSec = typeof DURATIONS[number];
+export type OutputLang = typeof OUTPUT_LANGS[number];
 export type FactoryStepId = typeof FACTORY_STEPS[number];
 
 export const LIMITS = { topic: 2000, title: 120, projects: 1000 } as const;
@@ -38,7 +41,12 @@ export interface DraftFields {
   paymentMode: PaymentMode;
   /** The edited style for the custom, suggest and reel modes (null = none yet). The preset and free modes ignore it. */
   style: CustomStyle | null;
+  /** Plan output language; null = follow the panel language (older drafts have none). */
+  outputLang: OutputLang | null;
 }
+
+/** The language a plan for this draft is written in. */
+export const effectiveOutputLang = (fields: Pick<DraftFields, 'outputLang'>, uiLang: OutputLang): OutputLang => fields.outputLang ?? uiLang;
 
 /** Style modes whose plan uses the draft's own `style` instead of the preset format. */
 export const STYLE_DRAFT_MODES: readonly StyleMode[] = ['custom', 'suggest', 'reel'];
@@ -98,10 +106,11 @@ export function defaultDraftFields(): DraftFields {
     planner: { strategy: 'single', critic: true },
     paymentMode: 'cart',
     style: null,
+    outputLang: null,
   };
 }
 
-const PATCH_KEYS = new Set<string>(['seriesTitle', 'title', 'formatId', 'styleMode', 'topic', 'durationSec', 'budgetCapUsd', 'planner', 'paymentMode', 'style']);
+const PATCH_KEYS = new Set<string>(['seriesTitle', 'title', 'formatId', 'styleMode', 'topic', 'durationSec', 'budgetCapUsd', 'planner', 'paymentMode', 'style', 'outputLang']);
 
 /** Validates a partial update. Unknown keys and wrong types are refused, never dropped silently. */
 export function sanitizeDraftPatch(value: unknown): PatchResult {
@@ -141,6 +150,10 @@ export function sanitizeDraftPatch(value: unknown): PatchResult {
       case 'paymentMode':
         if (!oneOf(PAYMENT_MODES, raw)) return { ok: false, error: 'Unknown payment mode.' };
         patch.paymentMode = raw;
+        break;
+      case 'outputLang':
+        if (raw !== null && !oneOf(OUTPUT_LANGS, raw)) return { ok: false, error: 'Unknown output language.' };
+        patch.outputLang = raw as OutputLang | null;
         break;
       case 'style': {
         if (raw === null) { patch.style = null; break; }
@@ -205,7 +218,7 @@ export function sameDraft(a: DraftFields, b: DraftFields): boolean {
   return a.seriesTitle === b.seriesTitle && a.title === b.title && a.formatId === b.formatId && a.styleMode === b.styleMode
     && a.topic === b.topic && a.durationSec === b.durationSec && a.budgetCapUsd === b.budgetCapUsd
     && a.planner.strategy === b.planner.strategy && a.planner.critic === b.planner.critic && a.paymentMode === b.paymentMode
-    && sameStyle(a.style, b.style);
+    && sameStyle(a.style, b.style) && a.outputLang === b.outputLang;
 }
 
 /** Only the fields that changed, so a save never rewrites what another window edited. */
@@ -240,4 +253,5 @@ export const pickDraftFields = (project: DraftFields): DraftFields => ({
   planner: { ...project.planner }, paymentMode: project.paymentMode,
   // Drafts saved before styles existed have no `style` field.
   style: project.style ?? null,
+  outputLang: project.outputLang ?? null,
 });

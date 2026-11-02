@@ -177,7 +177,7 @@ type EnhanceStatus = 'idle' | 'running' | 'done' | 'error';
 /** Same cap as the server (ENHANCE_INSTRUCTION_MAX_CHARS). */
 export const ENHANCE_NOTE_MAX = 500;
 
-export function useTopicEnhance(input: { language: FactoryLanguage; topic: string; formatId: string | null; projectId: string | null; onChange: (patch: DraftPatch) => void }) {
+export function useTopicEnhance(input: { language: FactoryLanguage; outputLang: FactoryLanguage; topic: string; formatId: string | null; projectId: string | null; onChange: (patch: DraftPatch) => void }) {
   const [status, setStatus] = useState<EnhanceStatus>('idle');
   const [result, setResult] = useState<TopicEnhanceResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -208,7 +208,7 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
   // Enhance-again rounds refine the shown suggestion; the chain keeps the topic the user had before the first round (undo target).
   const shown = useRef<TopicEnhanceResult | null>(null); shown.current = result;
   const send = useCallback(async (topic: string, refine: { previousSuggestion: string; instruction: string } | null) => {
-    const { language, formatId, projectId } = latest.current;
+    const { language, outputLang, formatId, projectId } = latest.current;
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -216,7 +216,7 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
     // An enhance-again round keeps the current suggestion on screen until the new one arrives (or it fails or is stopped).
     setStatus('running'); setError(null); if (!refine) setResult(null);
     try {
-      const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language, ...refine }, controller.signal);
+      const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language, outputLang, ...refine }, controller.signal);
       if (controller.signal.aborted || episode.current.generation !== generation) return;
       setResult({ ...value, originalTopic: topic }); setStatus('done');
       if (refine) setNote('');

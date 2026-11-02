@@ -44,7 +44,7 @@ async function send<T>(path: string, init: { method: 'GET' | 'POST'; body?: unkn
 }
 
 /** `previousSuggestion` + `instruction` make it an enhance-again round on the current suggestion. */
-export const enhanceFactoryTopic = (input: { topic: string; formatId: string | null; projectId: string | null; lang: FactoryLanguage; previousSuggestion?: string; instruction?: string }, signal?: AbortSignal) =>
+export const enhanceFactoryTopic = (input: { topic: string; formatId: string | null; projectId: string | null; lang: FactoryLanguage; outputLang?: FactoryLanguage; previousSuggestion?: string; instruction?: string }, signal?: AbortSignal) =>
   send<{ result: TopicEnhanceResult }>('/api/content-factory-enhance', { method: 'POST', body: input, signal }).then(data => data.result);
 
 /** A paid (Gemini) run answers 402 `paid_confirm` with `estimateUsd` until it is sent again with `confirmUsd` equal to it. */

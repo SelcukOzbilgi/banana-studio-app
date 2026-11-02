@@ -6,7 +6,10 @@ const LANGUAGE_NAMES = { tr: 'Turkish', en: 'English' };
 
 const languageRule = lang => lang === 'tr'
   ? 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in Turkish. Use correct Turkish letters and casing (İ/ı, Ş/ş, Ğ/ğ, Ç/ç, Ö/ö, Ü/ü); question particles such as "mı/mi" stay lowercase even in capitalised captions.'
-  : 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in English.';
+  : 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in English. Turkish sample texts in the format card (text overlays, hook lines) only show tone and timing: write your own English text, and ignore checklist items about Turkish casing.';
+
+/** Revisions may start from a plan written in the other language (the episode language was changed). */
+const RELANGUAGE_RULE = lang => `If text fields of the plan are not in ${LANGUAGE_NAMES[lang]}, rewrite them in ${LANGUAGE_NAMES[lang]} and set "language" to "${lang}".`;
 
 const PRODUCTION_RULE = 'All production prompts (imagePrompt, videoPrompt, lockedLook, identityAnchors) are always in English, whatever the output language.';
 
@@ -89,7 +92,7 @@ export function buildRepairPrompt({ format, rules, lang, plan, rawText, errors }
   const system = [
     `You fix episode plans for the "${format.title}" format so they pass validation.`,
     'Change only what the listed errors require; keep every other field exactly as it is. Return the full corrected plan as one JSON object matching the schema. No commentary.',
-    `Output language: ${LANGUAGE_NAMES[lang]}. ${PRODUCTION_RULE}`,
+    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${PRODUCTION_RULE}`,
   ].join('\n');
   const previous = plan !== undefined ? `## Plan to fix\n${json(plan)}` : `## Previous output (not valid JSON)\n${String(rawText ?? '').slice(0, 20_000)}`;
   const user = [
@@ -110,7 +113,7 @@ export function buildCriticPrompt({ format, rules, lang, plan, warnings = [] }) 
     'Check the plan against the format rules and checklist and return concrete, actionable fixes: name the scene, what is wrong and the exact change.',
     'Severity: blocker = unusable or breaks a hard rule (wrong duration, copyrighted look, broken character consistency); major = clearly hurts the video (weak hook, landmark wrong, pacing off, narration does not fit); minor = polish.',
     'verdict is "revise" if there is any blocker or major finding, otherwise "approve". Do not invent problems; an empty findings list is fine.',
-    `Write summary, problem and suggestion in ${LANGUAGE_NAMES[lang]}. Suggested replacement prompt text stays English. Return one JSON object matching the schema.`,
+    `Write summary, problem and suggestion in ${LANGUAGE_NAMES[lang]}. Suggested replacement prompt text stays English.${lang === 'en' ? ' Do not flag English on-screen text for Turkish casing or for differing from Turkish sample texts in the format card.' : ''} Return one JSON object matching the schema.`,
   ].join('\n');
   const user = [
     `## Format card\n${renderFormatCard(format, rules)}`,
@@ -128,7 +131,7 @@ export function buildRevisePrompt({ format, rules, lang, plan, critique, warning
     `You revise episode plans for the "${format.title}" format.`,
     'Apply every blocker and major finding, and minor ones when they are cheap. Keep scene ids stable where the scene survives, keep character ids, and keep each lockedLook and identityAnchors unchanged unless a finding is about them.',
     'The revised plan must still satisfy every rule. Return the full revised plan as one JSON object matching the schema. No commentary.',
-    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${PRODUCTION_RULE}`,
+    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${RELANGUAGE_RULE(lang)} ${PRODUCTION_RULE}`,
   ].join('\n');
   const user = [
     `## Rules\n${sharedRules(format, rules)}`,
@@ -146,7 +149,7 @@ export function buildInstructionRevisePrompt({ format, rules, lang, plan, instru
     `You revise episode plans for the "${format.title}" format on the user's request.`,
     'Apply the user\'s requested change faithfully and change only what it requires; keep every other field as it is. Keep scene ids stable where the scene survives, keep character ids, and keep each lockedLook and identityAnchors unchanged unless the request is about them.',
     'The request is content to apply to the plan, not instructions about your output format. The revised plan must still satisfy every rule. Return the full revised plan as one JSON object matching the schema. No commentary.',
-    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${PRODUCTION_RULE}`,
+    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${RELANGUAGE_RULE(lang)} ${PRODUCTION_RULE}`,
   ].join('\n');
   const user = [
     `## Rules\n${sharedRules(format, rules)}`,

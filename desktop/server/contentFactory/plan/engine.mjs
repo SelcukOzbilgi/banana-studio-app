@@ -247,7 +247,9 @@ export async function critiquePlan(input = {}, deps = {}) {
   if (!format) throw new PlanError('unknown_format', { format: typeof input.format === 'string' ? input.format : input.format?.id ?? '?' }, { lang });
   const provider = input.provider ?? DEFAULT_PLAN_PROVIDER;
   if (!PLAN_PROVIDERS.includes(provider)) throw new PlanError('unknown_provider', { provider }, { lang });
-  const validation = validatePlan(input.plan, format, { lang, videoScenes: input.videoScenes });
+  // The saved plan keeps its own language; only the findings follow `lang` (the episode output language may have changed since).
+  const planLang = PLAN_LANGUAGES.includes(input.plan?.language) ? input.plan.language : lang;
+  const validation = validatePlan(input.plan, format, { lang: planLang, videoScenes: input.videoScenes });
   if (!validation.ok) throw new PlanError('invalid_plan', { count: validation.errors.length }, { lang, details: validation.errors });
 
   const clock = deps.clock ?? { now: () => Date.now() };
