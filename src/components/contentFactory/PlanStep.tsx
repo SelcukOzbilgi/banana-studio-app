@@ -12,6 +12,7 @@ import { OutputLangField } from './SetupStep';
 import type { OutputLang } from '../../lib/contentFactory/project';
 import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import type { PlanSaveState } from './usePlanFlow';
+import { confirmToStill } from './VideoStep';
 
 const providerLabel = (language: FactoryLanguage, provider: string | null | undefined) => t(language, provider === 'gemini' ? 'provider.gemini' : 'provider.claude');
 
@@ -101,6 +102,8 @@ export interface PlanStepProps {
   /** The episode's "Çıktı dili" (the next plan or revision is written in it). */
   outputLang: OutputLang;
   onOutputLang: (value: OutputLang) => void;
+  /** Money a video scene's clip holds (finished, running or approved), for the "switch to still" confirmation. */
+  clipPaidUsd?: (sceneId: string) => number | null;
 }
 
 /** Fork: step 2, the plan (10 §2.3–2.4): progress while it is written, then the review. */
@@ -160,8 +163,8 @@ function RevisePlan({ language, note, onNote, busy, onRevise }: { language: Fact
 function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState; busy: boolean; note: string; onNote: (note: string) => void }) {
   const { language, plan, state, onEdit, busy } = props;
   const [open, setOpen] = useState<string | null>(plan.scenes[0]?.id ?? null);
-  // Prompts a toggle removed, so toggling back restores them (this session).
-  const remembered = useRef(new Map<string, { videoPrompt?: string | null; motion?: string | null }>());
+  // Motions a toggle removed, so toggling back restores them (this session). The video prompt is kept in the plan (videoPromptStash).
+  const remembered = useRef(new Map<string, { motion?: string | null }>());
   const validation = state.reviewValidation ?? state.validation;
   const info = videoCountInfo(plan, state.format.videoScenes);
   const cost = useMemo(() => estimatePlanCost(plan, props.prices, props.budgetCapUsd), [plan, props.prices, props.budgetCapUsd]);
@@ -170,9 +173,11 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
   const saveText = SAVE_TEXT[props.saveState];
 
   const toggle = (scene: PlanScene, kind: SceneKind) => {
+    if (scene.kind === kind) return;
+    if (kind === 'still' && !confirmToStill(language, props.clipPaidUsd?.(scene.id) ?? null)) return;
     const memory = remembered.current.get(scene.id) ?? {};
-    remembered.current.set(scene.id, scene.kind === 'video' ? { ...memory, videoPrompt: scene.videoPrompt } : { ...memory, motion: scene.motionIfStill });
-    onEdit(current => setSceneKind(current, scene.id, kind, { motions: state.format.motionIfStill, rememberedVideoPrompt: memory.videoPrompt, rememberedMotion: memory.motion }));
+    if (scene.kind === 'still') remembered.current.set(scene.id, { ...memory, motion: scene.motionIfStill });
+    onEdit(current => setSceneKind(current, scene.id, kind, { motions: state.format.motionIfStill, rememberedMotion: memory.motion }));
   };
 
   return <div className="flex flex-col gap-4">

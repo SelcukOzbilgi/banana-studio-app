@@ -5,7 +5,7 @@
 import { PROJECT_SCHEMA_VERSION, migrateProject } from '../../../src/lib/contentFactory/project.ts';
 import { resolveFormat } from './plan/formats/index.mjs';
 import { buildStyleFormat, planStateFormat } from './styles/format.mjs';
-import { buildPlanSchema, estimateCost, validatePlan, validateSchema } from './plan/schema.mjs';
+import { buildPlanSchema, estimateCost, validatePlan, validateSchema, withoutSceneStash } from './plan/schema.mjs';
 
 const PROJECTS = 'content_factory_projects';
 export const PLAN_STATE_VERSION = 1;
@@ -108,7 +108,7 @@ export function updatePlan(workspace, args) {
     const format = planStateFormat(state);
     if (!format) throw failure('CF_INVALID', 'Unknown format.');
     const { costEstimate, ...modelPart } = plan;
-    const shape = validateSchema(modelPart, buildPlanSchema(format, { lang: state.lang }));
+    const shape = validateSchema(withoutSceneStash(modelPart), buildPlanSchema(format, { lang: state.lang }));
     if (shape.length) throw failure('CF_INVALID', `Invalid plan: ${shape[0].en}`.slice(0, 300));
     // Characters are locked by the planner: an edit may change a look, never add, drop or re-id one.
     const ids = list => list.map(c => c.id).join('\n');

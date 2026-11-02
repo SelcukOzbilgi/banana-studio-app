@@ -167,6 +167,34 @@ function schemaIssues(value, schema, path, out) {
 const join = (path, key) => (path ? `${path}.${key}` : key);
 const issue = (code, path, severity, en, tr) => ({ code, path, severity, en: `${path || 'plan'}: ${en}`, tr: `${path || 'plan'}: ${tr}` });
 
+/**
+ * App-owned scene field, never written by or shown to the model: the motion
+ * prompt a scene kept when it was switched to still (so "back to video" restores
+ * it). Removed before schema checks and model prompts; a value that is not a
+ * string or null is left in place so the schema rejects it.
+ */
+export const SCENE_STASH_KEY = 'videoPromptStash';
+export function withoutSceneStash(plan) {
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.scenes)) return plan;
+  if (!plan.scenes.some(s => s && typeof s === 'object' && Object.hasOwn(s, SCENE_STASH_KEY))) return plan;
+  return {
+    ...plan,
+    scenes: plan.scenes.map(s => {
+      if (!s || typeof s !== 'object' || !Object.hasOwn(s, SCENE_STASH_KEY)) return s;
+      const value = s[SCENE_STASH_KEY];
+      if (value !== null && typeof value !== 'string') return s;
+      const { [SCENE_STASH_KEY]: _stash, ...rest } = s;
+      return rest;
+    }),
+  };
+}
+/** Carries stashed motion prompts from `from` onto the still scenes of `to` with the same id. */
+export function keepSceneStash(to, from) {
+  const stash = new Map((Array.isArray(from?.scenes) ? from.scenes : []).filter(s => typeof s?.[SCENE_STASH_KEY] === 'string' && s[SCENE_STASH_KEY].trim()).map(s => [s.id, s[SCENE_STASH_KEY]]));
+  if (!stash.size || !Array.isArray(to?.scenes)) return to;
+  return { ...to, scenes: to.scenes.map(s => (s?.kind === 'still' && stash.has(s.id) ? { ...s, [SCENE_STASH_KEY]: stash.get(s.id) } : s)) };
+}
+
 /** Validates any value against a schema built by this module. */
 export function validateSchema(value, schema) {
   const out = [];
@@ -261,7 +289,7 @@ export function validatePlan(plan, format, { lang, videoScenes } = {}) {
   const isObject = plan !== null && typeof plan === 'object' && !Array.isArray(plan);
   // costEstimate is attached by the engine, not written by the model.
   const { costEstimate, ...modelPart } = isObject ? plan : {};
-  const shape = validateSchema(isObject ? modelPart : plan, buildPlanSchema(format, { lang }));
+  const shape = validateSchema(isObject ? withoutSceneStash(modelPart) : plan, buildPlanSchema(format, { lang }));
   if (costEstimate !== undefined) shape.push(...validateSchema(costEstimate, COST_ESTIMATE_SCHEMA).map(i => ({ ...i, path: `costEstimate${i.path ? `.${i.path}` : ''}` })));
   if (shape.length) return { ok: false, errors: shape, warnings: [], stats: null };
   const issues = ruleIssues(plan, format, rules);

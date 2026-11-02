@@ -9,7 +9,7 @@
 //        → validate (an invalid revision is discarded; the reviewed plan stays)
 
 import { freeFormatId, resolveFormat } from './formats/index.mjs';
-import { PLAN_LANGUAGES, buildCritiqueSchema, buildPlanSchema, effectiveRules, estimateCost, normalizePlan, validatePlan, validateSchema } from './schema.mjs';
+import { PLAN_LANGUAGES, buildCritiqueSchema, buildPlanSchema, effectiveRules, estimateCost, keepSceneStash, normalizePlan, validatePlan, validateSchema, withoutSceneStash } from './schema.mjs';
 import { buildCriticPrompt, buildInstructionRevisePrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from './prompts.mjs';
 import { PlanError, stepParams } from './errors.mjs';
 
@@ -256,7 +256,8 @@ export async function critiquePlan(input = {}, deps = {}) {
   const steps = [];
   const startedAt = clock.now();
   const call = createCaller({ deps, lang, signal: input.signal, clock, steps });
-  const { costEstimate, ...plan } = input.plan; // the critic judges the model-written plan only
+  const { costEstimate, ...stored } = input.plan; // the critic judges the model-written plan only
+  const plan = withoutSceneStash(stored);
   const rules = effectiveRules(format, { videoScenes: input.videoScenes });
   const schema = buildCritiqueSchema();
   const review = await call('critic', provider, buildCriticPrompt({ format, rules, lang, plan, warnings: validation.warnings }), schema);
@@ -318,14 +319,15 @@ export async function reviseWithInstruction(input = {}, deps = {}) {
   const call = createCaller({ deps, lang, signal: input.signal, clock, steps, onCall: () => { calls += 1; } });
   const rules = effectiveRules(format, { videoScenes: input.videoScenes });
   const lockedCharacters = Array.isArray(input.characters) && input.characters.length ? input.characters : undefined;
-  const { costEstimate, ...current } = input.plan; // engine-owned, recomputed below
+  const { costEstimate, ...stored } = input.plan; // engine-owned, recomputed below
+  const current = withoutSceneStash(stored); // app-owned stash stays out of the model prompt; restored below
   const before = validatePlan(current, format, { lang, videoScenes: input.videoScenes });
 
   const parsed = await call('revise', provider, buildInstructionRevisePrompt({ format, rules, lang, plan: current, instruction, warnings: before.warnings, lockedCharacters }), buildPlanSchema(format, { lang }));
   if (!parsed.ok) throw new PlanError('bad_json', stepParams('revise', provider), { lang });
   const normalized = normalizePlan(parsed.value, format, { lang, videoScenes: input.videoScenes, lockedCharacters });
   delete normalized.plan.costEstimate;
-  let plan = normalized.plan;
+  let plan = keepSceneStash(normalized.plan, stored);
   const validation = validatePlan(plan, format, { lang, videoScenes: input.videoScenes });
   if (!validation.ok) {
     steps[steps.length - 1].status = 'invalid_output';

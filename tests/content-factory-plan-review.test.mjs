@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PLACEHOLDER_PRICES, elapsedSeconds, estimatePlanCost, findingsForScene, markAddedWords, pickStillMotion, planPreviewScenes, planWideFindings,
-  progressStages, reviewErrors, sceneIssues, setCharacterLook, setScenePrompt, setSceneKind, starterVideoPrompt, topicWithHook, videoCountInfo, wiroFixedPrice,
+  parkedVideoScenes, progressStages, reviewErrors, sceneIssues, setCharacterLook, setScenePrompt, setSceneKind, starterVideoPrompt, topicWithHook, videoCountInfo, wiroFixedPrice,
 } from '../src/lib/contentFactory/planReview.ts';
 import { MESSAGES } from '../src/lib/contentFactory/i18n.ts';
 import { SCENE_STRIP_KEY, readStripCollapsed, writeStripCollapsed } from '../src/lib/contentFactory/sceneStrip.ts';
@@ -31,10 +31,40 @@ test('still ↔ video toggle keeps the plan valid for the store, and remembers p
   const back = setSceneKind(video, still.id, 'still', { motions: MOTIONS, rememberedMotion: still.motionIfStill });
   assert.equal(back.scenes[1].motionIfStill, still.motionIfStill);
   assert.equal(back.scenes[1].videoPrompt, null);
-  const remembered = setSceneKind(back, still.id, 'video', { motions: MOTIONS, rememberedVideoPrompt: 'My motion.' });
-  assert.equal(remembered.scenes[1].videoPrompt, 'My motion.');
+  assert.equal(back.scenes[1].videoPromptStash, starterVideoPrompt(still), 'the motion prompt is kept in the plan');
+  const remembered = setSceneKind({ ...back, scenes: back.scenes.map((sc, i) => (i === 1 ? { ...sc, videoPromptStash: null } : sc)) }, still.id, 'video', { motions: MOTIONS, rememberedVideoPrompt: 'My motion.' });
+  assert.equal(remembered.scenes[1].videoPrompt, 'My motion.', 'without a stash the remembered prompt is used');
   assert.equal(setSceneKind(plan, 'nope', 'video', { motions: MOTIONS }), plan);
   assert.equal(setSceneKind(plan, still.id, 'still', { motions: MOTIONS }), plan, 'same kind is a no-op');
+});
+
+test('switching a video scene to still keeps its motion prompt in the plan; back to video restores it', () => {
+  const plan = validPlan();
+  const video = plan.scenes.find(scene => scene.kind === 'video');
+  const custom = setScenePrompt(plan, video.id, 'videoPrompt', 'Poyraz spins, cable sways; faces stable.');
+  const still = setSceneKind(custom, video.id, 'still', { motions: MOTIONS });
+  const parked = still.scenes.find(scene => scene.id === video.id);
+  assert.equal(parked.kind, 'still');
+  assert.equal(parked.videoPrompt, null, 'a still has no active video prompt');
+  assert.equal(parked.videoPromptStash, 'Poyraz spins, cable sways; faces stable.');
+  assert.deepEqual(parkedVideoScenes(still).map(scene => scene.id), [video.id]);
+  // The stored field passes the server checks (stripped before the schema, ignored by the rules).
+  const checked = validatePlan(still, format, { lang: 'tr' });
+  assert.equal(checked.ok, true);
+  assert.ok(!checked.warnings.some(w => w.code === 'video_prompt_on_still'));
+  // A save/reload round trip (JSON) keeps it; back to video restores it and drops the stash.
+  const back = setSceneKind(JSON.parse(JSON.stringify(still)), video.id, 'video', { motions: MOTIONS });
+  const restored = back.scenes.find(scene => scene.id === video.id);
+  assert.equal(restored.videoPrompt, 'Poyraz spins, cable sways; faces stable.');
+  assert.equal(restored.motionIfStill, null);
+  assert.equal('videoPromptStash' in restored, false);
+  assert.deepEqual(parkedVideoScenes(back), []);
+  assert.equal(validatePlan(back, format, { lang: 'tr' }).ok, true);
+  // A still → still edit cycle never loses the stash; a wrong type is still a schema error.
+  const again = setSceneKind(setSceneKind(still, video.id, 'video', { motions: MOTIONS }), video.id, 'still', { motions: MOTIONS });
+  assert.equal(again.scenes.find(scene => scene.id === video.id).videoPromptStash, 'Poyraz spins, cable sways; faces stable.');
+  const bad = structuredClone(still); bad.scenes.find(scene => scene.id === video.id).videoPromptStash = 5;
+  assert.ok(validatePlan(bad, format, { lang: 'tr' }).errors.some(e => e.code === 'type' || e.code === 'unknown_field'));
 });
 
 test('a new still picks a motion that differs from the previous scene', () => {

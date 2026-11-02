@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Clapperboard, Image as ImageIcon, Pause, Play, RefreshCw, Scissors, ShoppingCart, X } from 'lucide-react';
+import { AlertTriangle, Clapperboard, Film, Image as ImageIcon, Pause, Play, RefreshCw, Scissors, ShoppingCart, X } from 'lucide-react';
 import { postNativeAction } from '../../../desktop/shared/nativeBridge';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
 import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
-import { setSceneKind, setScenePrompt, type EpisodePlan, type PlanScene } from '../../lib/contentFactory/planReview';
+import { parkedVideoScenes, setSceneKind, setScenePrompt, type EpisodePlan, type PlanScene } from '../../lib/contentFactory/planReview';
 import {
-  firstFrameState, isBusy, itemById, itemState, itemsOfKind, latestAttempt, phaseProgress, shownAttempt, videoBlocker,
+  firstFrameState, isBusy, itemById, itemState, itemsOfKind, latestAttempt, paidClipUsd, phaseProgress, shownAttempt, videoBlocker,
   type ClipRequest, type ProductionItem,
 } from '../../lib/contentFactory/production';
 import { clipTiming, trimProblem, type ClipTrim } from '../../lib/contentFactory/mix';
@@ -13,6 +13,12 @@ import { Badge, BlockerHint, CARD_CLASS, FIELD_CLASS, LABEL_CLASS } from './ui';
 import { ItemStatus, Thumb, VersionStrip } from './FramesStep';
 import { retryItem, type CartController, type ProductionController } from './useProduction';
 import type { MixController } from './useMix';
+
+/** A scene whose clip holds money (finished, running or approved) asks before it becomes a still; the clip is kept, not deleted. */
+export function confirmToStill(language: FactoryLanguage, usd: number | null): boolean {
+  if (usd == null) return true;
+  return window.confirm(t(language, 'video.toStillConfirm', { usd: formatUsd(language, usd) }));
+}
 
 interface VideoStepProps {
   language: FactoryLanguage;
@@ -36,6 +42,8 @@ export function VideoStep({ language, projectId, plan, motions, production, cart
   const view = production.view;
   const mode = view?.paymentMode ?? 'cart';
   const scenes = plan?.scenes.filter(scene => scene.kind === 'video') ?? [];
+  // Scenes switched to still keep their motion prompt (and any clip): listed below for "back to video", which costs nothing.
+  const parked = parkedVideoScenes(plan);
   const progress = phaseProgress(view, 'video');
   const videoExtras = [...cart.extras.keys()].filter(id => id.startsWith('video:'));
   const blocker = videoBlocker(view, !!plan, scenes.length, mode === 'cart' ? videoExtras.length : 0);
@@ -91,12 +99,22 @@ export function VideoStep({ language, projectId, plan, motions, production, cart
           production={production} trim={mix.view?.clips[scene.id] ?? null} mixReady={!!mix.view}
           onTrim={value => void mix.change(value ? { op: 'clip', sceneId: scene.id, inSec: value.inSec, outSec: value.outSec } : { op: 'clearClip', sceneId: scene.id })}
           onPrompt={value => onEditPlan(p => setScenePrompt(p, scene.id, 'videoPrompt', value))}
-          onToStill={() => onEditPlan(p => setSceneKind(p, scene.id, 'still', { motions }))}
+          onToStill={() => { if (confirmToStill(language, paidClipUsd(itemById(view, `video:${scene.id}`)))) onEditPlan(p => setSceneKind(p, scene.id, 'still', { motions })); }}
           onRequest={prompt => request(itemById(view, `video:${scene.id}`), prompt)}
           onRetry={() => { if (projectId) void retryItem(projectId, `video:${scene.id}`, language, cart, production); }}
           onResume={() => { const item = itemById(view, `video:${scene.id}`); if (item) cart.openResume([item.id], latestAttempt(item)?.estimateUsd ?? 0); }}
           onGoFrames={onGoFrames} />
       </li>)}</ul>}
+
+    {parked.length > 0 && <details className="rounded-xl border border-white/[0.07] bg-black/15 px-3 py-2">
+      <summary className="cursor-pointer text-[12px] text-gray-300 hover:text-white">{t(language, 'video.parked.title', { count: parked.length })}</summary>
+      <p className="mt-1 text-[11px] text-gray-500">{t(language, 'video.parked.lead')}</p>
+      <ul className="mt-2 space-y-1.5">{parked.map(scene => <li key={scene.id} className="flex flex-wrap items-center gap-2 text-[11.5px] text-gray-300">
+        <span className="font-mono text-gray-400">{scene.id}</span><span className="min-w-0 flex-1 truncate">{scene.beat}</span>
+        <button type="button" onClick={() => onEditPlan(p => setSceneKind(p, scene.id, 'video', { motions }))}
+          className="flex h-7 items-center gap-1 rounded-lg border border-cyan-400/30 px-2 text-[11px] text-cyan-200 hover:bg-cyan-500/10"><Film size={11} />{t(language, 'video.parked.back')}</button>
+      </li>)}</ul>
+    </details>}
 
     <footer className="space-y-1 border-t border-white/[0.07] pt-3 text-[11px] text-gray-500">
       <p>{t(language, 'video.footerPrice')}</p>

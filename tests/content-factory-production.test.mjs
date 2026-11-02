@@ -6,7 +6,8 @@ import path from 'node:path';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { SUBMIT_GRACE_MS, createGenerationCore } from '../desktop/server/contentFactory/generate/core.mjs';
-import { buildQuote, budgetView, emptyProduction, planItems, STATUS, DESIGN_PRICES } from '../desktop/server/contentFactory/generate/model.mjs';
+import { buildQuote, budgetView, emptyProduction, itemNeed, planItems, STATUS, DESIGN_PRICES } from '../desktop/server/contentFactory/generate/model.mjs';
+import { setSceneKind } from '../src/lib/contentFactory/planReview.ts';
 import { PROJECTS, selectedStillFiles } from '../desktop/server/contentFactory/generate/store.mjs';
 import { createImageAdapter } from '../desktop/server/contentFactory/generate/adapters.mjs';
 import { createProductionRoutes } from '../desktop/server/contentFactory/generate/routes.mjs';
@@ -82,6 +83,30 @@ test('cart math: items, design estimates marked unverified, stepwise and unavail
   const step = buildQuote({ plan, production: emptyProduction(), prices: {}, paymentMode: 'stepwise', capUsd: null, available });
   assert.equal(step.phase, 'characters');
   assert.deepEqual(step.lines.map(l => l.itemId), ['char:char_poyraz', 'char:char_lodos', 'char:char_golge']);
+});
+
+test('still → video round trip: the finished paid clip is current again, nothing new is quoted', () => {
+  const plan = validPlan();
+  const generation = 3;
+  const production = emptyProduction();
+  production.items['video:s01'] = { id: 'video:s01', kind: 'video', ref: 's01', locked: false, selected: 1, attempts: [{
+    n: 1, status: STATUS.DONE, approvalId: 'a1', estimateUsd: 1.25, actualUsd: 1.25, charged: true, verified: false, basePrompt: plan.scenes[0].videoPrompt,
+    planGeneration: generation, asset: { generationId: 'g1', storagePath: 'x/clip.mp4', mediaType: 'video' },
+  }] };
+  const available = { image: true, video: true, audio: false };
+  const spent = budgetView(production, null).spentUsd;
+  const motions = ['ken-burns-in', 'parallax'];
+  const still = setSceneKind(plan, 's01', 'still', { motions });
+  assert.ok(!planItems(still).some(item => item.id === 'video:s01'), 'a still asks for no clip');
+  assert.ok(!buildQuote({ plan: still, planGeneration: generation, production, prices: {}, paymentMode: 'cart', capUsd: null, available }).lines.some(line => line.itemId === 'video:s01'));
+  const back = setSceneKind(JSON.parse(JSON.stringify(still)), 's01', 'video', { motions });
+  assert.equal(back.scenes[0].videoPrompt, plan.scenes[0].videoPrompt, 'the motion prompt comes back');
+  assert.ok(planItems(back).some(item => item.id === 'video:s01'));
+  assert.equal(itemNeed(production.items['video:s01'], generation), 'done', 'plan edits keep the generation, so the old clip stays current');
+  const quote = buildQuote({ plan: back, planGeneration: generation, production, prices: {}, paymentMode: 'cart', capUsd: null, available });
+  assert.ok(!quote.lines.some(line => line.itemId === 'video:s01'), 'no new paid attempt for the restored clip');
+  assert.equal(production.items['video:s01'].attempts.length, 1);
+  assert.equal(budgetView(production, null).spentUsd, spent);
 });
 
 test('approval enforcement: no recorded approval, a wrong total or a stale line never reaches the adapter', async () => {

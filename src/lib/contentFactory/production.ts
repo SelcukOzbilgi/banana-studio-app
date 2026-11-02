@@ -117,6 +117,13 @@ export function itemState(item: ProductionItem | undefined | null): ItemState {
 }
 export const isBusy = (item: ProductionItem | undefined | null): boolean => { const latest = latestAttempt(item); return !!latest && (IN_FLIGHT.has(latest.status) || PENDING.has(latest.status)); };
 
+/** Money a clip item holds: finished, running or approved attempts (actual cost when known). Null when nothing was paid or approved. */
+export function paidClipUsd(item: ProductionItem | undefined | null): number | null {
+  const held = (item?.attempts ?? []).filter(a => a.status === 'done' || IN_FLIGHT.has(a.status) || PENDING.has(a.status));
+  if (!held.length) return null;
+  return round4(held.reduce((sum, a) => sum + (a.status === 'done' && Number.isFinite(a.actualUsd) ? a.actualUsd as number : a.estimateUsd || 0), 0));
+}
+
 export const itemsOfKind = (view: ProductionView | null, kind: ProductionKind): ProductionItem[] => (view?.items ?? []).filter(item => item.kind === kind);
 export const itemById = (view: ProductionView | null, id: string): ProductionItem | undefined => view?.items.find(item => item.id === id);
 

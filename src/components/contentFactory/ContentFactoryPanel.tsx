@@ -23,7 +23,7 @@ import { PlanStep } from './PlanStep';
 import { useFactoryProvider, usePlanEditor, usePlanRun, useTopicEnhance, useUnitPrices } from './usePlanFlow';
 import { estimatePlanCost, planPreviewScenes } from '../../lib/contentFactory/planReview';
 import { nextStep, reachedStep } from '../../lib/contentFactory/steps';
-import { clipsKey, isBusy, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
+import { clipsKey, isBusy, itemById, paidClipUsd, phaseProgress, railNumbers, stillsKey } from '../../lib/contentFactory/production';
 import { mixKey, soundProgress } from '../../lib/contentFactory/mix';
 import { FramesStep } from './FramesStep';
 import { VideoStep } from './VideoStep';
@@ -355,7 +355,8 @@ export default function ContentFactoryPanel() {
                     run={planRun.run} now={now} cancelling={planRun.cancelling} startError={planRun.startError} onCancel={() => void planRun.cancel()} onDismissRun={planRun.dismiss}
                     onCreatePlan={() => void createPlan()} onRunCritic={runCritic} onRevisePlan={revisePlan} canCreate={canCreate} createBlocker={createBlocker} onFixBlocker={fixBlocker ?? undefined}
                     critic={draft.fields.planner.critic} onCritic={critic => draft.edit({ planner: { ...draft.fields.planner, critic } })}
-                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} outputLang={outputLang} onOutputLang={value => draft.edit({ outputLang: value })} />
+                    budgetCapUsd={draft.fields.budgetCapUsd} prices={prices} provider={provider} outputLang={outputLang} onOutputLang={value => draft.edit({ outputLang: value })}
+                    clipPaidUsd={sceneId => paidClipUsd(itemById(production.view, `video:${sceneId}`))} />
                   : viewing === 'frames'
                     ? <FramesStep language={language} projectId={projectId} plan={editor.plan} production={production} cart={cart} onEditPlan={editor.edit} onGoPlan={() => setViewing('plan')} />
                     : viewing === 'video'

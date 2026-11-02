@@ -520,6 +520,21 @@ test('critiquePlan: provider choice, invalid plans and malformed critiques', asy
   await assert.rejects(critiquePlan({ format: 'bogaz-duellosu', plan: validPlan(), provider: 'x' }, {}), err => err.code === 'unknown_provider');
 });
 
+test('a stashed motion prompt never reaches the model and survives a revision of a still scene', async () => {
+  const current = validPlan();
+  const still = current.scenes.find(scene => scene.kind === 'still');
+  still.videoPromptStash = 'STASHED motion line.';
+  const critic = fake([approve]);
+  const reviewed = await critiquePlan({ format: 'bogaz-duellosu', plan: current }, { runClaude: critic, clock: clock() });
+  assert.equal(reviewed.critique.verdict, 'approve');
+  assert.doesNotMatch(critic.calls[0].user, /STASHED|videoPromptStash/);
+  const runClaude = fake([validPlan()]);
+  const result = await reviseWithInstruction({ format: 'bogaz-duellosu', plan: current, instruction: 'Daha hızlı.', critic: false }, { runClaude, clock: clock() });
+  assert.doesNotMatch(runClaude.calls[0].user, /STASHED|videoPromptStash/);
+  assert.equal(result.validation.ok, true);
+  assert.equal(result.plan.scenes.find(scene => scene.id === still.id).videoPromptStash, 'STASHED motion line.');
+});
+
 // ---------------------------------------------------------------------------
 // "Ne değişsin?": revision of an existing plan with the user's note
 

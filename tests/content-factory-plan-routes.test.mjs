@@ -329,6 +329,8 @@ test('plan edits persist with their own revision; shape is enforced, video count
   // Six video scenes: above the format's 0–4, allowed in review as information.
   for (const i of [1, 2, 3]) { edited.scenes[i].kind = 'video'; edited.scenes[i].videoPrompt = 'Wind spirals.'; edited.scenes[i].motionIfStill = null; }
   edited.scenes[0].imagePrompt = 'Edited prompt.';
+  const stillIndex = edited.scenes.findIndex(scene => scene.kind === 'still');
+  edited.scenes[stillIndex].videoPromptStash = 'Kept motion.';
   const saved = ok('update_content_factory_plan', { p_id: project.id, p_plan: edited, p_plan_revision: state.planRevision });
   assert.equal(saved.planRevision, state.planRevision + 1);
   assert.equal(saved.plan.scenes[0].imagePrompt, 'Edited prompt.');
@@ -337,6 +339,8 @@ test('plan edits persist with their own revision; shape is enforced, video count
   assert.ok(saved.editedAt > 0);
   const reread = ok('get_content_factory_project', { p_id: project.id });
   assert.equal(reread.planState.plan.scenes[0].imagePrompt, 'Edited prompt.');
+  assert.equal(reread.planState.plan.scenes[stillIndex].videoPromptStash, 'Kept motion.', 'a still keeps its stashed motion prompt');
+  assert.equal(reread.planState.generation, state.generation, 'a plan edit never bumps the plan generation');
   assert.equal(reread.revision, project.revision, 'draft revision untouched');
 
   assert.equal(rpc('update_content_factory_plan', { p_id: project.id, p_plan: edited, p_plan_revision: state.planRevision }).error.code, 'CF_CONFLICT');

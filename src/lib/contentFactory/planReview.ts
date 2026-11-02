@@ -21,6 +21,8 @@ export interface PlanScene {
   imagePrompt: string;
   videoPrompt: string | null;
   motionIfStill: string | null;
+  /** App-owned: the motion prompt kept while the scene is a still, restored by "back to video". The server strips it before schema checks and model prompts. */
+  videoPromptStash?: string | null;
   speedRamp: string | null;
   onScreenText: string | null;
   narration: string | null;
@@ -147,19 +149,27 @@ export function pickStillMotion(plan: EpisodePlan, index: number, motions: reado
 
 /**
  * Still ↔ video. Keeps the plan valid for the store: a video scene has a
- * videoPrompt (the remembered one, or a starter built from the image prompt)
- * and no motion; a still has a motion and no videoPrompt.
+ * videoPrompt and no motion; a still has a motion and no videoPrompt. The
+ * motion prompt is never dropped: a still keeps it in `videoPromptStash`
+ * (saved with the plan) and switching back restores it; the starter prompt
+ * is used only when nothing was kept.
  */
 export function setSceneKind(plan: EpisodePlan, sceneId: string, kind: SceneKind, options: { motions: readonly string[]; rememberedVideoPrompt?: string | null; rememberedMotion?: string | null }): EpisodePlan {
   return mapScene(plan, sceneId, (scene, index) => {
     if (scene.kind === kind) return scene;
+    const { videoPromptStash, ...rest } = scene;
     if (kind === 'video') {
-      const videoPrompt = options.rememberedVideoPrompt?.trim() || starterVideoPrompt(scene);
-      return { ...scene, kind, videoPrompt, motionIfStill: null };
+      const videoPrompt = videoPromptStash?.trim() || options.rememberedVideoPrompt?.trim() || starterVideoPrompt(scene);
+      return { ...rest, kind, videoPrompt, motionIfStill: null };
     }
-    return { ...scene, kind, videoPrompt: null, motionIfStill: pickStillMotion(plan, index, options.motions, options.rememberedMotion) };
+    const kept = scene.videoPrompt?.trim() ? scene.videoPrompt : videoPromptStash?.trim() ? videoPromptStash : null;
+    return { ...rest, kind, videoPrompt: null, motionIfStill: pickStillMotion(plan, index, options.motions, options.rememberedMotion), ...(kept ? { videoPromptStash: kept } : {}) };
   });
 }
+
+/** Still scenes that were video before and kept their motion prompt (listed in the Video step for "back to video"). */
+export const parkedVideoScenes = (plan: Pick<EpisodePlan, 'scenes'> | null | undefined): PlanScene[] =>
+  (plan?.scenes ?? []).filter(scene => scene.kind === 'still' && !!scene.videoPromptStash?.trim());
 
 /** A first motion line for a scene that just became video; the user edits it. */
 export const starterVideoPrompt = (scene: Pick<PlanScene, 'shot'>): string =>
