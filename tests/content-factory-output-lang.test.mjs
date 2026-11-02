@@ -151,6 +151,11 @@ test('prompt builders: English output ignores the Turkish samples and casing rul
   const plan = buildPlanPrompt({ format, rules, topic: 'x', lang: 'en' });
   assert.match(plan.system, /Output language: English\. .*ignore checklist items about Turkish casing/);
   assert.match(buildPlanPrompt({ format, rules, topic: 'x', lang: 'tr' }).system, /Use correct Turkish letters/);
+  // Turkish names stay Turkish in English plans: "Çaycı İnce", never "Çaycı Ince".
+  assert.match(plan.system, /Proper names, place names and Turkish words .*correct Turkish letters, including the dotted capital İ and ı, Ş, Ğ, Ç, Ö, Ü/);
+  assert.match(plan.system, /"İnce", "Kadıköy", never "Ince"/);
+  for (const build of [() => buildRepairPrompt({ format, rules, lang: 'en', plan: {}, errors: [] }), () => buildInstructionRevisePrompt({ format, rules, lang: 'en', plan: {}, instruction: 'x' })]) assert.match(build().system, /dotted capital İ/);
+  assert.doesNotMatch(buildPlanPrompt({ format, rules, topic: 'x', lang: 'tr' }).system, /never "Ince"/);
   assert.match(buildRepairPrompt({ format, rules, lang: 'en', plan: {}, errors: [] }).system, /in English\./);
   assert.match(buildCriticPrompt({ format, rules, lang: 'en', plan: {} }).system, /Do not flag English on-screen text for Turkish casing/);
   assert.doesNotMatch(buildCriticPrompt({ format, rules, lang: 'tr', plan: {} }).system, /Do not flag English/);

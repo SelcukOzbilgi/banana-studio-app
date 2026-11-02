@@ -6,7 +6,7 @@ const LANGUAGE_NAMES = { tr: 'Turkish', en: 'English' };
 
 const languageRule = lang => lang === 'tr'
   ? 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in Turkish. Use correct Turkish letters and casing (İ/ı, Ş/ş, Ğ/ğ, Ç/ç, Ö/ö, Ü/ü); question particles such as "mı/mi" stay lowercase even in capitalised captions.'
-  : 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in English. Turkish sample texts in the format card (text overlays, hook lines) only show tone and timing: write your own English text, and ignore checklist items about Turkish casing.';
+  : 'Write titles, hookText, beat labels, onScreenText, narration, side labels, power words and next-episode ideas in English. Turkish sample texts in the format card (text overlays, hook lines) only show tone and timing: write your own English text, and ignore checklist items about Turkish casing. Proper names, place names and Turkish words you keep in Turkish keep their correct Turkish letters, including the dotted capital İ and ı, Ş, Ğ, Ç, Ö, Ü (for example "İnce", "Kadıköy", never "Ince" or "Kadikoy").';
 
 /** Revisions may start from a plan written in the other language (the episode language was changed). */
 const RELANGUAGE_RULE = lang => `If text fields of the plan are not in ${LANGUAGE_NAMES[lang]}, rewrite them in ${LANGUAGE_NAMES[lang]} and set "language" to "${lang}".`;
