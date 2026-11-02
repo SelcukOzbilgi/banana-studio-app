@@ -84,7 +84,7 @@ const safeName = value => String(value).replace(/[^A-Za-z0-9_-]/g, '_').slice(0,
  *   runtimeScriptPath: string|null, previews: { register(runId: string, dir: string): string }, fs?: typeof fs }} options
  * @returns {{ url: string, runId: string, durationSec: number, sceneCount: number, warnings: object[], cues: object[] }}
  */
-export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previews, stills = {}, clips = {}, mix = null, audioFileOf = () => null, fs: fsImpl = fs }) {
+export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previews, stills = {}, clips = {}, mix = null, audioFileOf = () => null, generatedAudio = {}, fs: fsImpl = fs }) {
   const plan = project?.planState?.plan;
   if (!plan || !Array.isArray(plan.scenes) || !plan.scenes.length) throw Object.assign(new Error('No plan to preview.'), { code: 'no_plan' });
   if (!runtimeScriptPath || !fsImpl.existsSync(runtimeScriptPath)) throw Object.assign(new Error('The HyperFrames runtime is not installed.'), { code: 'runtime_missing' });
@@ -120,7 +120,7 @@ export function composePreviewDraft({ project, dataDir, runtimeScriptPath, previ
   const starts = {};
   plan.scenes.forEach((scene, i) => { const s = drafted.scenes[i]; if (s && typeof scene?.id === 'string') starts[scene.id] = { startSec: s.startSec, durationSec: s.durationSec }; });
   const sound = audioTracks(plan, mix, {
-    scenes: starts, totalSec: drafted.durationSec,
+    scenes: starts, totalSec: drafted.durationSec, generated: generatedAudio,
     fileOf: storagePath => {
       const from = audioFileOf(storagePath);
       if (!from || !AUDIO_EXT.test(from) || !fsImpl.existsSync(from)) return null;

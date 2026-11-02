@@ -1,11 +1,13 @@
 // Fork: Content Factory sound (step 5) and clip trims (step 4), pure.
 //
-// The app has no audio generation path (no Wiro TTS, music or SFX route), so
-// every track is a file the user brings: uploaded into the episode library or
-// picked from it. Nothing here costs money. One project keeps its mix on its
-// record under `mix` (next to `planState` and `production`):
+// A track plays either a file the user brings (uploaded into the library or
+// picked from it) or the sound generated for it on Wiro (generate/: one paid
+// item per track, audio:<trackId>). A picked library file wins; without one the
+// track's selected generated sound plays. Nothing here costs money. One project
+// keeps its mix on its record under `mix` (next to `planState` and `production`):
 //
-//   mix   = { version, revision, clips: { [sceneId]: Trim }, tracks: { [trackId]: Track } }
+//   mix   = { version, revision, clips: { [sceneId]: Trim }, tracks: { [trackId]: Track }, voice }
+//   voice = the episode's narrator voice for new Eleven v4 runs (av/audio.mjs TTS_VOICES)
 //   Trim  = { inSec, outSec|null }               part of the clip that fills the scene
 //   Track = { source: { storagePath, name } | null, enabled, gain, duck, duckLevel,
 //             offsetSec, durationSec|null, mediaStartSec, fadeInSec, fadeOutSec, loop }
@@ -13,6 +15,8 @@
 // Track ids come from the plan (mixSlots): vo-<scene> per narration line,
 // sfx-<scene>-<n> per sound cue, music for the bed. They map 1:1 onto the
 // HyperFrames timeline audio[] entries (hyperframes/timeline.mjs).
+
+import { DEFAULT_VOICE, isVoice } from './audio.mjs';
 
 export const MIX_VERSION = 1;
 export const TRACK_ROLES = Object.freeze(['narration', 'sfx', 'music']);
@@ -35,7 +39,7 @@ const round3 = value => Math.round(value * 1000) / 1000;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const timelineId = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30);
 
-export const emptyMix = () => ({ version: MIX_VERSION, revision: 0, clips: {}, tracks: {} });
+export const emptyMix = () => ({ version: MIX_VERSION, revision: 0, clips: {}, tracks: {}, voice: DEFAULT_VOICE });
 export function normalizeMix(value) {
   if (!isObject(value) || value.version !== MIX_VERSION) return emptyMix();
   return {
@@ -43,6 +47,7 @@ export function normalizeMix(value) {
     revision: Number.isSafeInteger(value.revision) ? value.revision : 0,
     clips: isObject(value.clips) ? value.clips : {},
     tracks: isObject(value.tracks) ? value.tracks : {},
+    voice: isVoice(value.voice) ? value.voice : DEFAULT_VOICE,
   };
 }
 
@@ -117,13 +122,19 @@ function cleanSettings(role, patch) {
  *   { op: 'clearClip', sceneId }
  *   { op: 'track', trackId, settings }                volume, ducking, timing, fades
  *   { op: 'source', trackId, storagePath, name }      a library file for the track
- *   { op: 'clearSource', trackId }
+ *   { op: 'clearSource', trackId }                    back to the generated sound (if any)
+ *   { op: 'voice', voice }                            narrator voice for new narration runs
  * `isLibraryFile(storagePath)` says whether a path is an audio file in the library.
  */
 export function applyMixChange(current, plan, change, { isLibraryFile = () => false } = {}) {
   const mix = normalizeMix(current);
   const next = { ...mix, clips: { ...mix.clips }, tracks: { ...mix.tracks }, revision: mix.revision + 1 };
   if (!isObject(change)) throw new MixError('invalid');
+  if (change.op === 'voice') {
+    if (!isVoice(change.voice)) throw new MixError('invalid_voice');
+    next.voice = change.voice;
+    return next;
+  }
   if (change.op === 'clip' || change.op === 'clearClip') {
     const scene = (plan?.scenes ?? []).find(s => s?.id === change.sceneId);
     if (!scene || scene.kind !== 'video') throw new MixError('not_video_scene', 409);
@@ -166,17 +177,19 @@ export function clipTiming(trim, sceneDurationSec, clipDurationSec = null) {
 /**
  * Timeline audio[] for the montage/preview. `scenes` gives each plan scene's
  * start and length on the timeline; `fileOf(storagePath)` returns the absolute
- * file (or null when it is missing). Tracks without a file are skipped and
- * listed in `missing`.
+ * file (or null when it is missing). `generated` maps a track id to the storage
+ * key of its selected generated sound, used when no library file is picked.
+ * Tracks without a file are skipped and listed in `missing`.
  */
-export function audioTracks(plan, mix, { scenes, totalSec, fileOf }) {
+export function audioTracks(plan, mix, { scenes, totalSec, fileOf, generated = {} }) {
   const state = normalizeMix(mix);
   const tracks = [], missing = [];
   const total = finite(totalSec) && totalSec > 0 ? totalSec : 0;
   for (const slot of mixSlots(plan)) {
     const settings = trackSettings(slot, state.tracks[slot.id]);
     if (!settings.enabled) continue;
-    const file = settings.source ? fileOf(settings.source.storagePath) : null;
+    // A picked library file wins; a missing one falls back to the generated sound.
+    const file = (settings.source ? fileOf(settings.source.storagePath) : null) ?? (generated[slot.id] ? fileOf(generated[slot.id]) : null);
     if (!file) { missing.push(slot.id); continue; }
     const scene = slot.sceneId ? scenes[slot.sceneId] : null;
     if (slot.sceneId && !scene) continue;

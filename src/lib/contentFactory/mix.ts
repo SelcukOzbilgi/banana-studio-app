@@ -1,7 +1,8 @@
 /** Fork: Content Factory sound (step 5) and clip trims (step 4) — client types and
  * pure helpers. Mirrors desktop/server/contentFactory/av/mix.mjs; the server
- * validates every change. Nothing here costs money: the app has no audio
- * generation path, so tracks are the user's own files from the library.
+ * validates every change. Nothing here costs money: a track plays the user's
+ * own file from the library or, without one, the sound generated for it on
+ * Wiro (a paid production item, audio:<trackId>, approved through the cart).
  * Pure module (erasable TypeScript only): tests import it. */
 
 export type TrackRole = 'narration' | 'sfx' | 'music';
@@ -22,7 +23,10 @@ export interface TrackSettings {
   fadeOutSec: number;
   loop: boolean;
 }
-export interface MixTrack { id: string; role: TrackRole; sceneId: string | null; lang: 'tr' | 'en' | null; text: string | null; name: string | null; settings: TrackSettings }
+/** The track's selected generated sound (plays when no library file is picked). */
+export interface GeneratedSound { storagePath: string; n: number; url: string | null }
+export interface MixTrack { id: string; role: TrackRole; sceneId: string | null; lang: 'tr' | 'en' | null; text: string | null; name: string | null; settings: TrackSettings;
+  generated?: GeneratedSound | null; /** Production item of this track (audio:<id>). */ itemId?: string }
 export interface ClipTrim { inSec: number; outSec: number | null }
 export interface LibraryFile { storagePath: string; name: string; bytes: number; modifiedAt: number; url: string | null }
 export interface MixView {
@@ -32,7 +36,10 @@ export interface MixView {
   tracks: MixTrack[];
   clips: Record<string, ClipTrim>;
   library: { prefix: string; folder: string; files: LibraryFile[] };
-  generation: { available: boolean; reason: { tr: string; en: string } };
+  /** Narrator voice for new Eleven v4 runs, and the voices Wiro offers. */
+  voice?: string;
+  voices?: string[];
+  generation: { available: boolean; code?: string; reason: { tr: string; en: string } };
 }
 export type SettingsPatch = Partial<Omit<TrackSettings, 'source'>>;
 export type MixChange =
@@ -40,7 +47,8 @@ export type MixChange =
   | { op: 'clearClip'; sceneId: string }
   | { op: 'track'; trackId: string; settings: SettingsPatch }
   | { op: 'source'; trackId: string; storagePath: string; name?: string }
-  | { op: 'clearSource'; trackId: string };
+  | { op: 'clearSource'; trackId: string }
+  | { op: 'voice'; voice: string };
 
 export const AUDIO_ACCEPT = '.mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4';
 const AUDIO_EXT = /\.(mp3|wav|m4a)$/i;
@@ -79,7 +87,7 @@ export const tracksOfRole = (view: MixView | null, role: TrackRole): MixTrack[] 
 /** Tracks with a usable file out of all tracks (rail and header). */
 export function soundProgress(view: MixView | null): { ready: number; total: number } {
   const tracks = view?.tracks ?? [];
-  return { ready: tracks.filter(track => track.settings.enabled && track.settings.source && !track.settings.source.missing).length, total: tracks.length };
+  return { ready: tracks.filter(track => track.settings.enabled && ((track.settings.source && !track.settings.source.missing) || track.generated)).length, total: tracks.length };
 }
 
 /** Changes whenever something that is heard or a trim changes: the animatic recomposes on it. */

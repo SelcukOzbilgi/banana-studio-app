@@ -9,6 +9,8 @@ import { PROJECTS, readFactoryProject } from '../generate/store.mjs';
 import { AUDIO_FILE, MixError, applyMixChange, normalizeMix } from './mix.mjs';
 
 export const LIBRARY_DIR = 'content-factory/audio-library';
+/** Sounds generated on Wiro (generate/adapters.mjs createAudioAdapter), one file per paid run. */
+export const GENERATED_DIR = 'content-factory/audio-generated';
 export const LIBRARY_MAX_FILES = 500;
 export const LIBRARY_MAX_BYTES = 200 * 1024 * 1024;
 
@@ -84,5 +86,36 @@ export function selectedClipFiles(workspace, project) {
   return out;
 }
 
-/** Resolver for the mix's library files (missing or foreign paths → null). */
-export const mixFileResolver = workspace => storagePath => (isLibraryFile(workspace, storagePath) ? existing(workspace, storagePath) : null);
+/** Storage key prefix of generated sounds. */
+export const generatedPrefix = workspace => `${workspace.user.id}/${GENERATED_DIR}/`;
+
+/** A generated sound: a direct child of its folder, an audio type, and present. */
+export function isGeneratedAudioFile(workspace, storagePath) {
+  if (typeof storagePath !== 'string' || !storagePath.startsWith(generatedPrefix(workspace))) return false;
+  const name = storagePath.slice(generatedPrefix(workspace).length);
+  if (!name || name.includes('/') || !AUDIO_FILE.test(name)) return false;
+  try { const stat = fs.statSync(workspace.mediaPath(storagePath)); return stat.isFile() && stat.size > 0 && stat.size <= LIBRARY_MAX_BYTES; }
+  catch { return false; }
+}
+
+/**
+ * Each track's selected generated sound for the current plan: { [trackId]: { storagePath, n } }.
+ * Missing files are skipped (the track then has no generated sound).
+ */
+export function generatedAudio(workspace, project) {
+  const production = normalizeProduction(project?.production);
+  const out = {};
+  for (const item of Object.values(production.items)) {
+    if (item?.kind !== 'audio' || typeof item.ref !== 'string') continue;
+    const attempt = selectedAttempt(item);
+    if (!isCurrent(attempt, project?.planState?.generation ?? null)) continue;
+    const key = attempt?.asset?.storagePath;
+    if (key && isGeneratedAudioFile(workspace, key)) out[item.ref] = { storagePath: key, n: attempt.n };
+  }
+  return out;
+}
+/** Track id → storage key of its generated sound (the `generated` option of mix.mjs audioTracks). */
+export const generatedAudioKeys = (workspace, project) => Object.fromEntries(Object.entries(generatedAudio(workspace, project)).map(([id, entry]) => [id, entry.storagePath]));
+
+/** Resolver for the mix's files: library picks and generated sounds (missing or foreign paths → null). */
+export const mixFileResolver = workspace => storagePath => (isLibraryFile(workspace, storagePath) || isGeneratedAudioFile(workspace, storagePath) ? existing(workspace, storagePath) : null);

@@ -259,8 +259,12 @@ test('mix route: library listing, a library file for a track, typed errors, noth
   };
   let answer = await call('GET', { projectId: id });
   assert.equal(answer.status, 200);
+  // No Wiro keys in tests: generation asks for the key; upload and library stay free.
   assert.equal(answer.body.mix.generation.available, false);
-  assert.match(answer.body.mix.generation.reason.tr, /ses üretim yolu yok/);
+  assert.equal(answer.body.mix.generation.code, 'no_wiro');
+  assert.match(answer.body.mix.generation.reason.tr, /Wiro anahtarını ekle/);
+  assert.equal(answer.body.mix.voice, 'brian');
+  assert.ok(answer.body.mix.voices.includes('sarah'));
   assert.equal(answer.body.mix.library.files.length, 0);
   assert.ok(fs.existsSync(answer.body.mix.library.folder), 'the library folder exists for Finder');
   const key = media(`${libraryPrefix(store)}bed.mp3`, Buffer.from('ID3fake'));

@@ -39,6 +39,7 @@ import { defaultDraftFields } from '../../../../src/lib/contentFactory/project.t
 import { buildMontageTimeline, describeMontage } from './timeline.mjs';
 import { gatherMedia, montageDir } from './media.mjs';
 import { normalizeMix } from '../av/mix.mjs';
+import { generatedAudioKeys } from '../av/store.mjs';
 import { KEEP_RENDERS, MontageError, forwardStep, mutateMontage, normalizeMontage, readMontageProject, saveEdits } from './store.mjs';
 
 const LANGS = new Set(['tr', 'en']);
@@ -183,9 +184,14 @@ export function createMontageService({
     const montage = normalizeMontage(project.montage, plan);
     // The Video step's trims and the Ses step's tracks (free, user files) travel into the montage.
     const mix = normalizeMix(project.mix);
-    const audioSources = Object.values(mix.tracks).filter(track => track && track.enabled !== false && typeof track.source?.storagePath === 'string').map(track => track.source.storagePath);
+    // A track without a picked file plays its generated Wiro sound (Ses step), if it has one.
+    const generated = generatedAudioKeys(workspace, project);
+    const audioSources = [
+      ...Object.values(mix.tracks).filter(track => track && track.enabled !== false && typeof track.source?.storagePath === 'string').map(track => track.source.storagePath),
+      ...Object.entries(generated).filter(([id]) => mix.tracks[id]?.enabled !== false).map(([, key]) => key),
+    ];
     const gathered = gatherMedia({ workspace, project, dataDir, placeholders, audioSources });
-    const built = buildMontageTimeline(plan, montage.edits, { media: gathered.media, beatLabels, mix, audioFiles: gathered.audioFiles });
+    const built = buildMontageTimeline(plan, montage.edits, { media: gathered.media, beatLabels, mix, audioFiles: gathered.audioFiles, generatedAudio: generated });
     return { plan, montage, gathered, built };
   }
 
