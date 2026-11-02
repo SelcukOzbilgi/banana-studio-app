@@ -190,6 +190,10 @@ const TR = {
   'enhance.risks': 'Riskler',
   'enhance.noRisk': 'risk: yok ✓',
   'enhance.error': 'Enhance tamamlanamadı.',
+  'enhance.noteLabel': 'Başka ne eklemek istersin?',
+  'enhance.notePlaceholder': 'ör. daha komik olsun, sonunda twist olsun',
+  'enhance.again': 'Tekrar enhance',
+  'enhance.againHint': 'Bu öneriyi notunla yeniden iyileştirir. Not boşsa öneriyi biraz daha keskinleştirir.',
 
   'plan.needsSave': 'Önce taslağı kaydet (⌘S).',
   'plan.needsFormat': 'Önce bir stil seç ya da Stilsiz\'e geç.',
@@ -942,6 +946,10 @@ const EN: Record<MessageKey, string> = {
   'enhance.risks': 'Risks',
   'enhance.noRisk': 'risk: none ✓',
   'enhance.error': 'Enhance did not finish.',
+  'enhance.noteLabel': 'Anything else to add?',
+  'enhance.notePlaceholder': 'e.g. make it funnier, add a twist at the end',
+  'enhance.again': 'Enhance again',
+  'enhance.againHint': 'Improves this suggestion again using your note. With no note it just sharpens it further.',
 
   'plan.needsSave': 'Save the draft first (⌘S).',
   'plan.needsFormat': 'Pick a style first, or switch to No style.',

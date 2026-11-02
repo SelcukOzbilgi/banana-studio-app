@@ -6,7 +6,7 @@ import path from 'node:path';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
 import { createContentFactoryRoutes, factoryProvider } from '../desktop/server/contentFactory/routes.mjs';
-import { buildTopicEnhanceSchema, enhanceTopic, normalizeTopicEnhance } from '../desktop/server/contentFactory/topicEnhance.mjs';
+import { buildTopicEnhancePrompt, buildTopicEnhanceSchema, ENHANCE_INSTRUCTION_MAX_CHARS, enhanceTopic, normalizeTopicEnhance } from '../desktop/server/contentFactory/topicEnhance.mjs';
 import { validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
 import { approveCritique, freePlan, topicAnswer, validPlan } from './fixtures/content-factory-plan.mjs';
 
@@ -372,6 +372,60 @@ test('topic Enhance: schema, provider from the badge slot, usage row, errors', a
   assert.equal(badRes.statusCode, 502);
   assert.equal(badRes.body.code, 'bad_enhance');
   assert.match(badRes.body.error, /expected format/);
+});
+
+test('topic Enhance again: refines the previous suggestion with the note, same schema, validated input', async () => {
+  const api = setup({ claude: fakeRunner({ enhance: topicAnswer() }) });
+  const previousSuggestion = 'Poyraz ve Lodos köprüde düelloya tutuşur; kazanan Boğaz\'ın rüzgârı olur.';
+  const res = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion, instruction: '  daha komik olsun  ', lang: 'tr' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.result.originalTopic, TOPIC, 'the chain keeps the user\'s own topic');
+  const sent = api.claude.calls[0];
+  assert.deepEqual(sent.schema, buildTopicEnhanceSchema());
+  assert.match(sent.system, /enhance-again round/);
+  assert.ok(sent.user.includes(`Previous suggestion to improve:\n"""\n${previousSuggestion}\n"""`));
+  assert.ok(sent.user.includes('User\'s note for this round:\n"""\ndaha komik olsun\n"""'), 'the note is trimmed');
+
+  // An empty note is a plain re-improve; a long note is capped.
+  const plain = buildTopicEnhancePrompt({ topic: TOPIC, lang: 'en', previousSuggestion: 'x', instruction: '' });
+  assert.match(plain.user, /No note from the user/);
+  await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion, instruction: 'a'.repeat(900) });
+  assert.ok(api.claude.calls[1].user.includes(`"""\n${'a'.repeat(ENHANCE_INSTRUCTION_MAX_CHARS)}\n"""`));
+  assert.ok(!api.claude.calls[1].user.includes('a'.repeat(ENHANCE_INSTRUCTION_MAX_CHARS + 1)));
+  // A first round has no refine block, even with a stray note.
+  await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, instruction: 'daha komik' });
+  assert.doesNotMatch(api.claude.calls[2].user, /Previous suggestion|daha komik/);
+  assert.doesNotMatch(api.claude.calls[2].system, /enhance-again/);
+
+  const badType = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion: { x: 1 }, lang: 'en' });
+  assert.equal(badType.statusCode, 400);
+  assert.equal(badType.body.code, 'bad_refine');
+  assert.equal((await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion: 'x', instruction: 5 })).statusCode, 400);
+  const tooLong = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion: 'x'.repeat(2001) });
+  assert.equal(tooLong.statusCode, 400);
+  assert.equal(tooLong.body.code, 'topic_too_long');
+  assert.equal(api.claude.calls.length, 3, 'invalid input never reaches the model');
+});
+
+test('topic Enhance again on Gemini: capped and counted on the episode like a normal enhance', async () => {
+  ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
+  const api = setup({ gemini: fakeRunner({ enhance: topicAnswer() }), clock: { now: () => Date.UTC(2026, 9, 31) } });
+  const project = newProject({ budgetCapUsd: 5 });
+  const res = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion: 'öneri', instruction: 'twist ekle', projectId: project.id, lang: 'tr' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(api.claude.calls.length, 0);
+  assert.match(api.gemini.calls[0].user, /twist ekle/);
+  const saved = ok('get_content_factory_project', { p_id: project.id });
+  assert.deepEqual(saved.production.sideCosts.map(e => e.kind), ['gemini_enhance']);
+  assert.equal(usageRows()[0].model, 'gemini-3.8-flash');
+
+  const full = newProject({ budgetCapUsd: 0.5 });
+  const record = store.get('content_factory_projects', full.id);
+  store.put('content_factory_projects', full.id, { ...record, production: { version: 1, revision: 1, items: {}, approvals: [], folder: null, sideCosts: [{ kind: 'apify_reel', usd: 0.5, approx: false, at: 1, label: 'x' }] } });
+  const refused = await call(api['content-factory-enhance'], 'POST', { topic: TOPIC, previousSuggestion: 'öneri', instruction: 'twist', projectId: full.id });
+  assert.equal(refused.statusCode, 402);
+  assert.equal(refused.body.code, 'over_budget');
+  assert.equal(api.gemini.calls.length, 1, 'an over-cap round is refused before any call');
 });
 
 test('topic Enhance: closing the request aborts the runner', async () => {

@@ -9,7 +9,7 @@ import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentF
 import { BUDGET_QUICK_PICKS, isQuickPickCap, parseBudgetCapInput } from '../../lib/contentFactory/budget';
 import { Badge, BlockerHint, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented, Switch } from './ui';
 import { markAddedWords } from '../../lib/contentFactory/planReview';
-import { useFactoryProvider, type TopicEnhanceController } from './usePlanFlow';
+import { ENHANCE_NOTE_MAX, useFactoryProvider, type TopicEnhanceController } from './usePlanFlow';
 
 interface SetupStepProps {
   language: FactoryLanguage;
@@ -240,6 +240,8 @@ function StyleCard({ language, format, onTopic, menu }: { language: FactoryLangu
 /** Enhance answer: the suggested topic with added words marked, hook chips and risk chips (10 §2.2). */
 function EnhanceSuggestion({ language, topic, enhance }: { language: FactoryLanguage; topic: string; enhance: TopicEnhanceController }) {
   const result = enhance.result!;
+  const noteId = useId();
+  const running = enhance.status === 'running';
   return <div className="cf-drop mt-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.05] p-3" role="region" aria-label={t(language, 'enhance.title')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2 text-[11.5px] font-semibold text-emerald-200"><Sparkles size={13} />{t(language, 'enhance.title')}
@@ -264,6 +266,22 @@ function EnhanceSuggestion({ language, topic, enhance }: { language: FactoryLang
       {result.risks.length
         ? result.risks.map(risk => <span key={risk} className={`${CHIP_CLASS} border-amber-400/30 bg-amber-500/[0.08] text-amber-200`}>{risk}</span>)
         : <span className={`${CHIP_CLASS} border-emerald-400/30 bg-emerald-500/[0.08] text-emerald-200`}>{t(language, 'enhance.noRisk')}</span>}
+    </div>
+    <label htmlFor={`${noteId}-note`} className={`${LABEL_CLASS} mt-2.5 block`}>{t(language, 'enhance.noteLabel')}</label>
+    <div className="flex items-start gap-2">
+      <textarea id={`${noteId}-note`} value={enhance.note} rows={1} maxLength={ENHANCE_NOTE_MAX} disabled={running}
+        onChange={event => enhance.setNote(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!running) void enhance.runAgain(); } }}
+        placeholder={t(language, 'enhance.notePlaceholder')}
+        className="cf-scroll min-h-[32px] flex-1 resize-y rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-[12px] leading-relaxed text-white outline-none placeholder:text-gray-600 focus:border-emerald-400/40 disabled:opacity-60" />
+      {running
+        ? <button type="button" onClick={enhance.stop} className="flex shrink-0 items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-200">
+          <Loader2 size={12} className="cf-spin" />{t(language, 'enhance.running')}<span className="text-gray-400">· {t(language, 'enhance.stop')}</span>
+        </button>
+        : <button type="button" onClick={() => void enhance.runAgain()} title={t(language, 'enhance.againHint')}
+          className="flex shrink-0 items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/[0.12] px-2.5 py-1 text-[11px] font-semibold text-violet-300 hover:bg-violet-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50">
+          <Wand2 size={12} />{t(language, 'enhance.again')}
+        </button>}
     </div>
   </div>;
 }

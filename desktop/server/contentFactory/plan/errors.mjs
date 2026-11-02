@@ -13,6 +13,7 @@ const MESSAGES = {
   invalid_plan: { tr: p => `Plan doğrulamadan geçmiyor (${p.count} hata); eleştiriden önce düzeltilmeli.`, en: p => `The plan fails validation (${p.count} errors); fix it before the critique.` },
   bad_critique: { tr: p => `${p.label} eleştiriyi beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the critique in the expected format. Try again.` },
   aborted: { tr: () => 'Plan üretimi iptal edildi.', en: () => 'Plan generation was cancelled.' },
+  bad_refine: { tr: () => 'Tekrar enhance isteği geçersiz: önceki öneri ve not metin olmalı.', en: () => 'Invalid enhance-again request: the previous suggestion and the note must be text.' },
   bad_enhance: { tr: p => `${p.label} konu önerisini beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the topic suggestion in the expected format. Try again.` },
   bad_style: { tr: p => `${p.label} ${p.stepTr} adımında stil kartını beklenen biçimde döndürmedi. Yeniden dene.`, en: p => `${p.label} did not return the style card in the expected format during ${p.stepEn}. Try again.` },
 };
