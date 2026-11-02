@@ -3,7 +3,7 @@
  * sent as multipart files; Wiro cannot read loopback URLs. Field names come
  * from Wiro's model schemas (bytedance/seedance-2-0, bytedance/seedance-2-5),
  * read with the free schema tool on 2026-10-30. */
-import { isWiroOutputUrl, parseWiroTask, wiroCredentials, wiroPost, WiroError } from './wiro.js';
+import { isWiroOutputUrl, isWiroRateLimit, parseWiroTask, wiroCredentials, wiroPost, WiroError } from './wiro.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import type { SeedanceRequest } from '../../src/lib/video/seedanceProviders.js';
 import { createUserScopedClient } from './auth.js';
@@ -12,7 +12,7 @@ import { signedMediaUrl } from './imageStorage.js';
 
 type FetchLike = typeof fetch;
 export const WIRO_VIDEO_SLUGS: Record<string, string> = { 'seedance-2.0': 'bytedance/seedance-2-0', 'seedance-2.5': 'bytedance/seedance-2-5' };
-export const WIRO_VIDEO_MAX_ACTIVE = 2;
+export const WIRO_VIDEO_MAX_ACTIVE = 3;
 /** Submissions between the cap check and the saved task, per user. The desktop
  * server is one process, so this closes the check-then-act gap of the cap. */
 const submitting = new Map<string, Set<string>>();
@@ -145,6 +145,8 @@ export async function handleWiroSeedancePost(req: VercelRequest, res: VercelResp
     try { submitted = await submitWiroVideo(body, options); }
     catch (error) {
       // Only a definite refusal means no task exists; anything else may have created one.
+      // A rate-limit refusal is a wait: 429 lets callers (Content Factory) send the same row again later.
+      if (isWiroRateLimit(error)) return res.status(429).json({ error: `${error.message} Wiro is busy; no video was started. Try again in a minute.` });
       if (error instanceof WiroError && error.rejected) return res.status(400).json({ error: `${error.message} No Wiro video was started.` });
       const detail = error instanceof WiroError ? `${error.message} ` : '';
       return res.status(502).json({ error: `${detail}Wiro acceptance of this video could not be confirmed. Check Wiro usage before submitting again; it was not retried.` });

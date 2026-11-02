@@ -16,8 +16,11 @@ import { readImageDimensions } from './_lib/imageDimensions.js';
 import { saveGeneratedImage, readStoredImage, imageSha256, signedMediaUrl, canonicalMediaUrl } from './_lib/imageStorage.js';
 import { startOpenAIRequest } from './_lib/openaiGuard.js';
 import { openAIErrorMessage, safeOpenAIErrorCode, imageRateLimitDelay } from './_lib/openaiError.js';
-import { loadWiroControls, WiroError, WiroTaskPending, wiroPolling } from './_lib/wiro.js';
+import { isWiroRateLimit, loadWiroControls, WiroError, WiroTaskPending, wiroPolling } from './_lib/wiro.js';
 import { isWiroModelId, validateWiroOptions, WIRO_CUSTOM_EDGE, type WiroControls } from '../src/lib/wiro/catalog.js';
+
+/** Fork: wait after a Wiro rate-limit refusal before the queued job is sent again. */
+const WIRO_RATE_WAIT_SECONDS = 30;
 
 // Match the existing deployment's 300-second function budget. No automatic
 // retry of a billable request; the saved row can be recovered after a reload.
@@ -254,6 +257,14 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       // Still running at Wiro: keep the job dispatched; the queue resumes polling this task later.
       pending = true;
       return res.status(202).json({ code: 'IMAGE_PROVIDER_TASK_PENDING', retryAfter: 10, taskId: error.taskId });
+    }
+    // Fork: Wiro refused the Run for its rate limit before any task existed: the queued job waits and is sent again, same id.
+    if (provider === 'wiro' && isWiroRateLimit(error) && context.deferRateLimit && !context.resumeTask && !metadata.providerTaskId) {
+      outcome = 'rejected';
+      let deferred = false;
+      try { deferred = await context.deferRateLimit(WIRO_RATE_WAIT_SECONDS, null, 'rate'); }
+      catch { /* Reconcile this same job if the deferral acknowledgement was lost. */ }
+      return res.status(202).json({ code: deferred ? 'IMAGE_PROVIDER_RATE_WAIT' : 'IMAGE_PROVIDER_RATE_STATE_UNKNOWN', retryAfter: WIRO_RATE_WAIT_SECONDS });
     }
     const message = error instanceof WiroTaskPending
       ? `Wiro task ${error.taskId} did not finish in time. It was not resubmitted. Check Wiro usage before generating again.`

@@ -48,7 +48,8 @@ const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace)
 let closing=false;
 // The dispatch marker is durable. A subsequent run only reconciles a
 // dispatched request and cannot submit the same paid generation twice.
-const jobs=createJobLoop({workspace,runJob:job=>runImageJob(workspace.client(true),{id:job.id,userId:job.userId}),isWait:error=>error instanceof ImageJobWait});
+// Fork: six images at once (Content Factory sends a whole episode's stills; Wiro images take ~20–40 s each).
+const jobs=createJobLoop({workspace,runJob:job=>runImageJob(workspace.client(true),{id:job.id,userId:job.userId}),isWait:error=>error instanceof ImageJobWait,concurrency:6});
 const wake=()=>{if(!closing)jobs.wake();};
 setQueueWake(wake);
 const routes={'openai-text-generate':openaiText,'openrouter-text-generate':openrouterText,'gemini-generate':geminiGenerate,'gemini-status':geminiStatus,'openai-image-generate':openaiImage,'openai-image-enqueue':openaiEnqueue,'openai-image-recover':openaiRecover,'fal-image-generate':falImage,'fal-status':falStatus,'fal-h3-video':falVideo,'fal-video-scale':falScale,'evolink-generate':evolinkGenerate,'evolink-status':evolinkStatus,'youtube':youtube,'youtube-status':youtubeStatus};

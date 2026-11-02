@@ -197,6 +197,38 @@ test('budget cap: over the cap needs an extra approval, at approval time and at 
   assert.equal(view.budget.capUsd, 0.5);
 });
 
+test('parallel sends: six image lanes by default, and the budget cap still holds when many stills are sent at once', async () => {
+  const id = newProject({ cap: 1 });
+  const image = fakeAdapter();
+  const c = core({ image: image.adapter });
+  const items = planItems(validPlan());
+  const sheets = items.filter(i => i.kind === 'character').map(i => i.id), stills = items.filter(i => i.kind === 'still').map(i => i.id);
+  const q = c.quote(id, { items: [...sheets, ...stills] });
+  assert.equal(q.budget.exceeds, false, '15 × $0.063 fits a $1 cap by estimate');
+  c.approve(id, { lines: quoteLines(q), totalUsd: q.totalUsd });
+  await c.tick();
+  assert.equal(image.calls.submit.length, 3, 'stills wait for the sheets');
+  // The sheets cost more than estimated: $0.75 spent leaves room for three $0.063 stills under the cap.
+  for (const job of image.calls.submit) image.finish(job.generationId, { usd: 0.25 });
+  await c.tick();
+  for (const sheet of sheets) c.lock(id, sheet, true);
+  // All twelve stills are ready at once; six lanes try them in parallel, the cap lets three through.
+  for (let round = 0; round < 4; round += 1) await c.tick();
+  const sentStills = image.calls.submit.filter(job => job.kind === 'still');
+  assert.equal(sentStills.length, 3, 'only what fits the cap is sent, however many lanes are free');
+  const paused = stills.filter(itemId => attempts(id, itemId)[0].status === STATUS.PAUSED);
+  assert.equal(paused.length, 9);
+  const view = c.view(id);
+  assert.ok(view.budget.spentUsd + view.budget.inFlightUsd <= 1 + 1e-9, 'committed stays under the cap');
+  // The user approves going over the cap: the image lanes fill up to six, never more.
+  const total = Math.round(paused.reduce((sum, itemId) => sum + attempts(id, itemId)[0].estimateUsd, 0) * 10000) / 10000;
+  c.approveOverCap(id, { itemIds: paused, totalUsd: total });
+  await c.tick();
+  assert.equal(image.calls.submit.filter(job => job.kind === 'still').length, 6, 'six image requests in flight at most');
+  assert.equal(stills.filter(itemId => attempts(id, itemId)[0].status === STATUS.QUEUED).length, 6);
+  assert.equal(new Set(image.calls.submit.map(job => job.generationId)).size, image.calls.submit.length, 'no attempt was sent twice');
+});
+
 test('idempotent retry: a sent attempt is observed, never sent again, also after a restart', async () => {
   const id = newProject();
   const image = fakeAdapter();

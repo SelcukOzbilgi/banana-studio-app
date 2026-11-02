@@ -25,7 +25,8 @@ import {
 } from './model.mjs';
 import { ProductionError, activeProjects, ensureEpisodeFolders, factoryUnitPrices, mutateProduction, readFactoryProject } from './store.mjs';
 
-export const DEFAULT_LIMITS = Object.freeze({ image: 2, video: 2, audio: 1 });
+/** Parallel sends per lane. Wiro images take ~20–40 s and clips ~3 min, so stills and clips run side by side; the budget cap is checked per send. */
+export const DEFAULT_LIMITS = Object.freeze({ image: 6, video: 3, audio: 1 });
 const LOCKABLE = new Set(['character', 'still']);
 const MAX_PROMPT = 8000;
 /**

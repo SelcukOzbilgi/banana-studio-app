@@ -125,8 +125,8 @@ test('submit: one signed Run, task saved on the generation before replying, secr
   assert.equal(h.calls.length, 1);
 }));
 
-test('submit: at most two Wiro videos render at once; a rejected Run says no video was started', async () => harness(async h => {
-  for (const id of ['a', 'b']) h.store.put('generations', id, { id, user_id: h.store.user.id, type: 'video', status: 'processing', task_id: `bs_wiro_seedance-2.0_${id}`, metadata: {}, created_at: Date.now() });
+test('submit: at most three Wiro videos render at once; a rejected Run says no video was started', async () => harness(async h => {
+  for (const id of ['a', 'b', 'c']) h.store.put('generations', id, { id, user_id: h.store.user.id, type: 'video', status: 'processing', task_id: `bs_wiro_seedance-2.0_${id}`, metadata: {}, created_at: Date.now() });
   h.setScript(() => { throw new Error('Run must not be called'); });
   // Untracked submissions are refused before the paid call.
   let response = await h.call('POST', request({ generationId: 'not-saved' }));
@@ -180,7 +180,7 @@ test('status: a failed Wiro task is terminal and says it was not billed; unknown
 }));
 
 test('submit: concurrent clicks cannot pass the cap while a paid Run is still in flight', async () => harness(async h => {
-  h.store.put('generations', 'a', { id: 'a', user_id: h.store.user.id, type: 'video', status: 'processing', task_id: 'bs_wiro_seedance-2.0_a', metadata: {}, created_at: Date.now() });
+  for (const id of ['a', 'b']) h.store.put('generations', id, { id, user_id: h.store.user.id, type: 'video', status: 'processing', task_id: `bs_wiro_seedance-2.0_${id}`, metadata: {}, created_at: Date.now() });
   h.pending('c1'); h.pending('c2');
   let release; const gate = new Promise(resolve => { release = resolve; });
   h.setScript(async url => { if (!url.pathname.startsWith('/v1/Run/')) throw new Error('unexpected'); await gate; return Response.json({ result: true, errors: [], taskid: '9101' }); });
@@ -207,6 +207,23 @@ test('submit: only a definite refusal says no video was started; unclear replies
     assert.equal(response.status, status); assert.match(response.result.error, message);
     if (status !== 400) assert.doesNotMatch(response.result.error, /No Wiro video was started/);
   }
+}));
+
+test('submit: a Wiro rate limit (429 / too many requests) is a 429 wait, never a terminal refusal; the same row can be sent later', async () => harness(async h => {
+  h.pending('r1');
+  for (const respond of [() => Response.json({ result: false, errors: [{ message: 'Too many requests' }] }, { status: 429 }),
+    () => Response.json({ result: false, errors: [{ message: 'Rate limit exceeded, slow down' }] })]) {
+    h.setScript(respond);
+    const response = await h.call('POST', request({ generationId: 'r1' }));
+    assert.equal(response.status, 429); assert.match(response.result.error, /no video was started/);
+    assert.equal(h.store.get('generations', 'r1').task_id, '', 'nothing saved: the row stays sendable');
+  }
+  h.setScript(url => { if (!url.pathname.startsWith('/v1/Run/')) throw new Error('unexpected'); return Response.json({ result: true, errors: [], taskid: '9202' }); });
+  const sent = await h.call('POST', request({ generationId: 'r1' }));
+  assert.equal(sent.status, 200); assert.equal(h.store.get('generations', 'r1').task_id, 'bs_wiro_seedance-2.0_9202');
+  // A 5xx stays "unconfirmed" (it may hide an accepted task): never a retry.
+  h.pending('r2'); h.setScript(() => Response.json({ result: false, errors: [{ message: 'too many requests' }] }, { status: 503 }));
+  assert.equal((await h.call('POST', request({ generationId: 'r2' }))).status, 502);
 }));
 
 test('Text-only Seedance (client mode text_only) passes validation on every provider and maps to the fal text endpoint', async () => {

@@ -13,6 +13,9 @@ export class WiroError extends Error {
   /** rejected: Wiro (or local validation) refused the request, so nothing was started. */
   constructor(message: string, readonly status?: number, readonly rejected = false) { super(message); }
 }
+/** Wiro refused a Run because of its rate limit (429 / "too many requests"): nothing was started, so it may be sent again later. */
+export const isWiroRateLimit = (error: unknown): error is WiroError => error instanceof WiroError && error.rejected
+  && (error.status === 429 || /too many requests|rate.?limit/i.test(error.message));
 /** The task was accepted but is still running when this attempt's time ran out. */
 export class WiroTaskPending extends Error {
   constructor(readonly taskId: string) { super(`Wiro task ${taskId} is still running.`); }
@@ -129,7 +132,8 @@ export async function requestWiroImage(request: WiroImageRequest): Promise<Respo
   let task: WiroTaskState | undefined;
   for (;;) {
     try { task = parseWiroTask(await wiroPost('/Task/Detail', { taskid: taskId }, { fetchImpl, credentials, signal: AbortSignal.timeout(30_000) })); }
-    catch (error) { if (Date.now() >= until) throw error; task = undefined; }
+    // A failed status check (429, 5xx, network) never ends the task: past the window it waits like a running task.
+    catch { if (Date.now() >= until) throw new WiroTaskPending(taskId); task = undefined; }
     if (task && task.state !== 'running') break;
     if (Date.now() >= until) throw new WiroTaskPending(taskId);
     await sleep(request.pollIntervalMs ?? wiroPolling.intervalMs);

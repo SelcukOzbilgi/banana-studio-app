@@ -247,6 +247,52 @@ test('a timed-out Wiro job is recovered from its saved task ID: one Run, then Ta
   }
 }));
 
+test('fork: a Wiro rate limit on the Run requeues the same job (no failure, no unknown charge); a 429 on Task/Detail only waits',async()=>withKeys(async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banana-wiro-'));const store=new api.LocalWorkspace(path.join(dir,'data'));api.setWorkspace(store);
+  const oldFetch=globalThis.fetch,oldUrl=process.env.SUPABASE_URL,oldRuntime=process.env.BANANA_RUNTIME,oldWindow=api.wiroPolling.windowMs,oldInterval=api.wiroPolling.intervalMs;
+  process.env.SUPABASE_URL='http://127.0.0.1:9';process.env.BANANA_RUNTIME='local';api.wiroPolling.windowMs=30;api.wiroPolling.intervalMs=5;
+  let runAnswer=()=>Response.json({result:false,errors:[{message:'Too many requests'}]},{status:429}),detailAnswer=()=>Response.json({result:false,errors:[{message:'Too many requests'}]},{status:429});
+  const wiro=fakeWiro(url=>{
+    if(url.pathname.startsWith('/v1/Run/'))return runAnswer();
+    if(url.pathname==='/v1/Task/Detail')return detailAnswer();
+    if(url.hostname==='cdn1.wiro.ai')return new Response(PNG,{headers:{'content-type':'image/png'}});
+    throw new Error('Unexpected network request blocked by test');
+  });
+  globalThis.fetch=wiro.fetchImpl;
+  const runs=()=>wiro.calls.filter(c=>c.path.startsWith('/v1/Run/')).length;
+  try{
+    const payload={id:'wiro-rate-1',model:'gpt-image-2.5-sunburst',provider:'wiro',prompt:'Synthetic banana',displayPrompt:'Synthetic banana',aspectRatio:'1:1',resolution:'1K',
+      options:{quality:'low'},referenceImages:[],privateReferencePaths:[],folderId:null};
+    store.workerRpc('enqueue_image_job',{p_id:payload.id,p_payload:payload,p_metadata:{generationProvider:'wiro'}});
+    const job={id:payload.id,userId:store.user.id};
+    // 429 on the Run: refused before any task existed → a wait, the job is queued again, nothing is failed.
+    await assert.rejects(api.runImageJob(store.client(true),job),error=>error instanceof api.ImageJobWait&&error.afterSeconds===30);
+    let saved=store.job(payload.id);
+    assert.equal(saved.state,'queued');assert.equal(saved.dispatchedAt,null);assert.ok(saved.retryAt>Date.now());assert.equal(saved.providerTask,undefined);
+    assert.notEqual(store.get('generations',payload.id).status,'failed');assert.equal(runs(),1);
+    // Still waiting: claiming early sends nothing.
+    await assert.rejects(api.runImageJob(store.client(true),job),error=>error instanceof api.ImageJobWait);
+    assert.equal(runs(),1,'no Run while the job waits');
+    // The wait is over: the same job id is sent once more and accepted; Task/Detail answers 429 until the window ends → still pending, not failed.
+    store.job(payload.id,{...store.job(payload.id),retryAt:0});
+    runAnswer=()=>Response.json({result:true,errors:[],taskid:'888'});
+    await assert.rejects(api.runImageJob(store.client(true),job),error=>error instanceof api.ImageJobWait);
+    saved=store.job(payload.id);
+    assert.equal(saved.state,'dispatched');assert.equal(saved.providerTask.taskId,'888');assert.equal(runs(),2);
+    assert.notEqual(store.get('generations',payload.id).status,'failed');
+    // Status works again: the saved task is observed (no new Run) and completes.
+    detailAnswer=()=>Response.json(detail('task_postprocess_end','0'));
+    await api.runImageJob(store.client(true),job);
+    assert.equal(store.job(payload.id).state,'completed');assert.equal(store.get('generations',payload.id).status,'completed');
+    assert.equal(runs(),2,'one refused Run, one paid Run');
+  }finally{
+    globalThis.fetch=oldFetch;api.wiroPolling.windowMs=oldWindow;api.wiroPolling.intervalMs=oldInterval;
+    if(oldUrl===undefined)delete process.env.SUPABASE_URL;else process.env.SUPABASE_URL=oldUrl;
+    if(oldRuntime===undefined)delete process.env.BANANA_RUNTIME;else process.env.BANANA_RUNTIME=oldRuntime;
+    store.close();fs.rmSync(dir,{recursive:true,force:true});
+  }
+}));
+
 test('catalog route signs server-side, lists image models, stores server-built controls, refresh flags removals',async()=>withKeys(async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'banana-wiro-catalog-'));const store=new api.LocalWorkspace(path.join(dir,'data'));
   const calls=[];let gone=false;
