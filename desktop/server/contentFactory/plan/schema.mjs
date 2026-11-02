@@ -201,6 +201,7 @@ function ruleIssues(plan, format, rules) {
   if (ids.size !== characters.length) err('duplicate_character', 'characters', 'character ids must be unique', 'karakter kimlikleri benzersiz olmalı');
   characters.forEach((c, i) => {
     const p = `characters[${i}]`;
+    if (!SAFE_ID.test(c.id)) err('unsafe_id', `${p}.id`, 'may only use letters, digits, _ and -', 'yalnız harf, rakam, _ ve - içerebilir');
     if (c.identityAnchors.length < rules.identityAnchors.min || c.identityAnchors.length > rules.identityAnchors.max) err('anchor_count', `${p}.identityAnchors`, `needs ${rules.identityAnchors.min}–${rules.identityAnchors.max} anchors, has ${c.identityAnchors.length}`, `${rules.identityAnchors.min}–${rules.identityAnchors.max} kimlik ipucu olmalı, ${c.identityAnchors.length} var`);
     if (!/^#[0-9a-fA-F]{6}$/.test(c.signatureColor)) err('color', `${p}.signatureColor`, 'must be a #RRGGBB hex colour', '#RRGGBB biçiminde renk olmalı');
     if (!c.lockedLook.trim()) err('empty', `${p}.lockedLook`, 'must describe the locked look', 'kilitli görünüm tarifi boş');
@@ -218,6 +219,7 @@ function ruleIssues(plan, format, rules) {
   scenes.forEach((s, i) => {
     const p = `scenes[${i}]`;
     if (seen.has(s.id)) err('duplicate_scene', `${p}.id`, `scene id "${s.id}" is repeated`, `"${s.id}" sahne kimliği tekrar ediyor`);
+    if (!SAFE_ID.test(s.id)) err('unsafe_id', `${p}.id`, 'may only use letters, digits, _ and -', 'yalnız harf, rakam, _ ve - içerebilir');
     seen.add(s.id);
     if (s.beatIndex < 0 || s.beatIndex >= format.card.beats.length) err('beat_index', `${p}.beatIndex`, `must be 0..${format.card.beats.length - 1}`, `0..${format.card.beats.length - 1} arasında olmalı`);
     if (s.durationSec < rules.sceneDurationSec.min || s.durationSec > rules.sceneDurationSec.max) err('scene_duration', `${p}.durationSec`, `${s.durationSec} s is outside ${rules.sceneDurationSec.min}–${rules.sceneDurationSec.max} s`, `${s.durationSec} sn, ${rules.sceneDurationSec.min}–${rules.sceneDurationSec.max} sn aralığının dışında`);
@@ -278,10 +280,50 @@ export const DURATION_RESCALE_LIMIT = 0.2;
  * Returns a fixed deep copy and the list of fixes applied. Never invents
  * content: only constants, null/non-null consistency and duration scaling.
  */
+/** Ids the production uses as item keys and file names: ASCII letters, digits, _ and -. */
+export const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const TR_ASCII = { ç: 'c', Ç: 'C', ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ş: 's', Ş: 'S', ü: 'u', Ü: 'U' };
+/** "char_çınar" → "char_cinar": Turkish letters folded, accents dropped, anything else becomes "_". */
+export function safeId(value, fallback) {
+  const folded = String(value ?? '').replace(/[çÇğĞıİöÖşŞüÜ]/g, ch => TR_ASCII[ch]).normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const slug = folded.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+  return slug || fallback;
+}
+
+/**
+ * Rewrites character and scene ids the production cannot key (e.g. a Turkish
+ * "char_çınar") to safe, unique ones, and every reference to them. Without this
+ * such a character would get no sheet and such a scene no still or clip.
+ */
+function safePlanIds(plan, fixes) {
+  const remap = (list, prefix, path) => {
+    const map = new Map(), used = new Set();
+    if (!Array.isArray(list)) return map;
+    for (const entry of list) if (entry && typeof entry === 'object' && typeof entry.id === 'string' && SAFE_ID.test(entry.id)) used.add(entry.id);
+    list.forEach((entry, i) => {
+      if (!entry || typeof entry !== 'object' || (typeof entry.id === 'string' && SAFE_ID.test(entry.id))) return;
+      const base = safeId(entry.id, `${prefix}${i + 1}`).slice(0, 76);
+      let id = base;
+      for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+      used.add(id);
+      if (typeof entry.id === 'string') map.set(entry.id, id);
+      fixes.push({ path: `${path}[${i}].id`, en: `"${entry.id}" → "${id}" (ids use letters, digits, _ and -)`, tr: `"${entry.id}" → "${id}" (kimlikte yalnız harf, rakam, _ ve -)` });
+      entry.id = id;
+    });
+    return map;
+  };
+  const characters = remap(plan.characters, 'char_', 'characters');
+  remap(plan.scenes, 's', 'scenes');
+  if (characters.size && Array.isArray(plan.scenes)) {
+    for (const scene of plan.scenes) if (scene && Array.isArray(scene.characterIds)) scene.characterIds = scene.characterIds.map(id => characters.get(id) ?? id);
+  }
+}
+
 export function normalizePlan(input, format, { lang, videoScenes, lockedCharacters } = {}) {
   const fixes = [];
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { plan: input, fixes };
   const plan = structuredClone(input);
+  safePlanIds(plan, fixes);
   const rules = effectiveRules(format, { videoScenes });
   const force = (key, value) => { if (plan[key] !== value) { if (plan[key] !== undefined) fixes.push({ path: key, en: `set to ${JSON.stringify(value)}`, tr: `${JSON.stringify(value)} yapıldı` }); plan[key] = value; } };
   force('schemaVersion', PLAN_SCHEMA_VERSION);

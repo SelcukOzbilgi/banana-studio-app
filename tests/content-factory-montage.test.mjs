@@ -13,7 +13,7 @@ import { validateTimeline } from '../desktop/server/contentFactory/hyperframes/t
 import { CHROME_HEADLESS_SHELL_VERSION } from '../desktop/server/contentFactory/hyperframes/render.mjs';
 import { buildMontageTimeline, clipSeconds, describeMontage } from '../desktop/server/contentFactory/montage/timeline.mjs';
 import { createMontageService, estimateGeminiCritiqueUsd, parseCritique } from '../desktop/server/contentFactory/montage/service.mjs';
-import { saveEdits } from '../desktop/server/contentFactory/montage/store.mjs';
+import { normalizeMontage, saveEdits } from '../desktop/server/contentFactory/montage/store.mjs';
 import {
   MONTAGE_MOTIONS, MONTAGE_TRANSITIONS, TEXT_POSITIONS, emptyMontageEdits, moveScene, orderedSceneIds, sanitizeMontageEdits, setSceneEdit,
 } from '../src/lib/contentFactory/montage.ts';
@@ -444,4 +444,46 @@ test('real local render of a placeholder montage (skipped without Chrome/ffmpeg)
   assert.equal(view.job.state, 'done', JSON.stringify(view.job.error));
   const file = path.join(dir, 'data', 'content-factory', 'montage', id, 'renders', `${view.renders[0].id}.mp4`);
   assert.ok(fs.statSync(file).size > 1000);
+});
+
+test('render: two starts arriving together run one render; the second is refused', async () => {
+  const id = newProject({ stills: SCENES });
+  const render = fakeRender({ hold: true });
+  const { svc } = service({ renderImpl: render.impl });
+  // Both requests are in flight while the runtime status is still being read.
+  const [a, b] = await Promise.allSettled([svc.startRender(id, { quality: 'draft' }), svc.startRender(id, { quality: 'final' })]);
+  assert.deepEqual([a.status, b.status], ['fulfilled', 'rejected']);
+  assert.equal(b.reason.code, 'rendering');
+  assert.equal(render.calls.length, 1, 'one HyperFrames render');
+  svc.cancelRender(id);
+  await svc.renderSettled(id);
+});
+
+test('a rewritten plan keeps the montage edits of scenes it still has', () => {
+  const id = newProject({ stills: SCENES });
+  let edits = setSceneEdit(emptyMontageEdits(), 's02', { caption: { text: 'Kept', position: TEXT_POSITIONS[0] } });
+  edits = setSceneEdit(edits, 's12', { durationSec: 2 });
+  edits = { ...edits, order: ['s12', ...SCENES.filter(s => s !== 's12')] };
+  saveEdits(store, id, edits, 0);
+  // The new plan has 10 scenes: s11 and s12 are gone.
+  const project = read(id);
+  const plan = validPlan();
+  plan.scenes = plan.scenes.slice(0, 10);
+  store.put(PROJECTS, id, { ...project, planState: { ...project.planState, plan, generation: 2 } });
+  const kept = normalizeMontage(read(id).montage, plan);
+  assert.equal(kept.edits.scenes.s02.caption.text, 'Kept');
+  assert.equal(kept.edits.scenes.s12, undefined);
+  assert.ok(!kept.edits.order.includes('s12'));
+  assert.equal(kept.edits.order.length, 10);
+});
+
+test('new episode: carried sheets belong to no plan of the new episode, so they are never "older plan"', async () => {
+  const id = newProject({ lockedSheets: ['char_poyraz'] });
+  const project = read(id);
+  store.put(PROJECTS, id, { ...project, planState: { ...project.planState, generation: 3 } });
+  const { svc } = service();
+  const created = svc.newEpisode(id, 'Next topic');
+  const attempt = created.production.items['char:char_poyraz'].attempts[0];
+  assert.equal(attempt.planGeneration, null);
+  assert.equal(attempt.carriedFrom.projectId, id);
 });

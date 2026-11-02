@@ -396,3 +396,106 @@ test('production route: GET view, approve and typed errors', async () => {
   const missing = await call('GET', { projectId: 'nope' });
   assert.equal(missing.status, 404);
 });
+
+/** The plan rewritten (generation 2): same ids, new content. */
+function rewritePlan(id) {
+  const project = read(id);
+  const plan = validPlan();
+  plan.scenes[0].imagePrompt = 'A completely different scene one.';
+  store.put(PROJECTS, id, { ...project, planState: { ...project.planState, plan, planRevision: project.planState.planRevision + 1, generation: 2 } });
+}
+
+test('a rewritten plan: sheets and stills locked under the old plan are not current, not references and not first frames', async () => {
+  const id = newProject();
+  const image = fakeAdapter(), video = fakeAdapter();
+  const c = core({ image: image.adapter, video: video.adapter }, { limits: { image: 5 } });
+  const q = c.quote(id, { items: ['char:char_poyraz', 'char:char_lodos', 'still:s01'] });
+  c.approve(id, { lines: quoteLines(q), totalUsd: q.totalUsd });
+  await c.tick();
+  for (const job of image.calls.submit) image.finish(job.generationId);
+  await c.tick();
+  c.lock(id, 'char:char_poyraz', true); c.lock(id, 'char:char_lodos', true);
+  await c.tick();
+  image.finish(image.calls.submit.find(j => j.itemId === 'still:s01').generationId);
+  await c.tick();
+  c.lock(id, 'still:s01', true);
+  assert.deepEqual(c.quote(id, { items: ['char:char_poyraz', 'still:s01'] }).skipped.map(s => s.reason), ['locked', 'locked']);
+
+  rewritePlan(id);
+  // The cart offers them again; the view marks them as older plan.
+  const fresh = c.quote(id, { items: ['char:char_poyraz', 'still:s01', 'video:s01'] });
+  assert.deepEqual(quoteLines(fresh).map(l => l.itemId), ['char:char_poyraz', 'still:s01', 'video:s01']);
+  assert.equal(c.view(id).items.find(i => i.id === 'still:s01').stale, true);
+  // A clip approved now waits for a still of this plan instead of starting from the old one.
+  const clip = c.quote(id, { items: ['video:s01'] });
+  c.approve(id, { lines: quoteLines(clip), totalUsd: clip.totalUsd });
+  await c.tick(); await c.tick();
+  assert.equal(video.calls.submit.length, 0, 'never sent with the old still as first frame');
+  assert.equal(attempts(id, 'video:s01')[0].waitReason, 'needs_locked_still');
+  // The old media is not this plan's media (montage, animatic).
+  assert.deepEqual(Object.keys(selectedStillFiles(store, read(id))), []);
+
+  // Locking the shown sheet again accepts it for the new plan (no new charge).
+  c.lock(id, 'char:char_poyraz', true);
+  assert.deepEqual(c.quote(id, { items: ['char:char_poyraz'] }).skipped.map(s => s.reason), ['locked']);
+  // A new still for the new plan replaces the old lock: shown, unlocked until the user approves it.
+  const still = c.quote(id, { items: ['still:s01'] });
+  c.approve(id, { lines: quoteLines(still), totalUsd: still.totalUsd });
+  c.lock(id, 'char:char_lodos', true);
+  await c.tick(); await c.tick();
+  assert.equal(image.calls.submit.filter(j => j.itemId === 'still:s01').length, 2);
+  const sent = image.calls.submit.filter(j => j.itemId === 'still:s01').at(-1);
+  assert.match(sent.prompt, /completely different scene one/);
+  assert.equal(sent.references.length, 2, 'only sheets accepted for this plan are references');
+  image.finish(sent.generationId);
+  await c.tick();
+  const item = read(id).production.items['still:s01'];
+  assert.deepEqual([item.selected, item.locked], [2, false]);
+  c.lock(id, 'still:s01', true);
+  await c.tick();
+  assert.equal(video.calls.submit.length, 1);
+  assert.equal(video.calls.submit[0].firstFrame.storagePath, `cf-test/${sent.generationId}.png`);
+});
+
+test('a send answered after another build marked it interrupted still decides the attempt', async () => {
+  const id = newProject();
+  let release;
+  const image = fakeAdapter({ answer: () => new Promise(resolve => { release = resolve; }) });
+  const c = core({ image: image.adapter });
+  const q = c.quote(id, { items: ['char:char_poyraz'] });
+  c.approve(id, { lines: quoteLines(q), totalUsd: q.totalUsd });
+  const ticking = c.tick();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(attempts(id, 'char:char_poyraz')[0].status, STATUS.SUBMITTING);
+  // Another app build (old marker logic) flips it while this one waits for the provider.
+  const record = read(id);
+  Object.assign(record.production.items['char:char_poyraz'].attempts[0], { status: STATUS.UNKNOWN, error: { code: 'interrupted', message: 'x' } });
+  store.put(PROJECTS, id, record);
+  release({ status: 'deferred', retryAfterMs: 1000 });
+  await ticking;
+  const attempt = attempts(id, 'char:char_poyraz')[0];
+  assert.deepEqual([attempt.status, attempt.submittedAt, attempt.waitReason], [STATUS.QUEUED, null, 'provider_busy'], 'nothing was sent: back in the queue, never "may have been charged"');
+});
+
+test('side costs: Gemini and Apify calls count as spent, also in the cap check', () => {
+  const production = { ...emptyProduction(), sideCosts: [{ kind: 'apify_reel', usd: 0.05, approx: false, at: 1, label: 'x' }, { kind: 'gemini_plan', usd: 0.02, approx: true, at: 2, label: 'y' }, { kind: 'bad', usd: -1 }] };
+  const money = budgetView({ ...production, sideCosts: production.sideCosts.filter(e => e.usd >= 0) }, 0.1);
+  assert.deepEqual([money.spentUsd, money.sideUsd, money.spentApprox, money.committedUsd], [0.07, 0.07, true, 0.07]);
+  const quote = buildQuote({ plan: validPlan(), production: { ...production, sideCosts: production.sideCosts.slice(0, 2) }, prices: {}, paymentMode: 'cart', capUsd: 0.1, available: { image: true }, request: { items: ['char:char_poyraz'], phases: [] } });
+  assert.equal(quote.budget.exceeds, true, '$0.07 already spent + one sheet crosses a $0.10 cap');
+});
+
+test('deleting an episode with a sent paid job is refused; queued-only jobs do not block it', () => {
+  const id = newProject();
+  const project = read(id);
+  store.put(PROJECTS, id, { ...project, production: { ...emptyProduction(), items: { 'char:char_poyraz': { id: 'char:char_poyraz', kind: 'character', ref: 'char_poyraz', locked: false, selected: null,
+    attempts: [{ n: 1, status: STATUS.RUNNING, estimateUsd: 0.063, generationId: 'cf_x', submittedAt: 1 }] } } } });
+  const refused = store.execute({ rpc: 'delete_content_factory_project', args: { p_id: id } }, false);
+  assert.equal(refused.error?.code, 'CF_BUSY');
+  assert.ok(read(id), 'still there');
+  const record = read(id);
+  record.production.items['char:char_poyraz'].attempts[0].status = STATUS.QUEUED;
+  store.put(PROJECTS, id, record);
+  assert.equal(store.execute({ rpc: 'delete_content_factory_project', args: { p_id: id } }, false).error, null);
+  assert.equal(read(id), null);
+});

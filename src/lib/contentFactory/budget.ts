@@ -56,9 +56,13 @@ export function normalizeStoredBudgetCap(raw: unknown, fallback: number | null =
   return fallback;
 }
 
-/** The cap of a project (or draft fields) in USD, or null when there is none. */
+/**
+ * The cap of a project (or draft fields) in USD, or null when there is none.
+ * Same reading as migrateProject (what the panel shows): a missing or unreadable
+ * stored cap is the default cap, never "no cap"; only an explicit none is no cap.
+ */
 export function getBudgetCapUsd(project: { budgetCapUsd?: unknown } | null | undefined): number | null {
-  return normalizeStoredBudgetCap(project?.budgetCapUsd, null);
+  return project ? normalizeStoredBudgetCap(project.budgetCapUsd) : null;
 }
 
 /** By how much `totalUsd` exceeds the cap (USD, rounded to cents), or null when within it or uncapped. */

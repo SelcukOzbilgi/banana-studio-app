@@ -5,7 +5,7 @@ import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, videoBeatCount } from '
 import {
   applyDraftPatch, defaultDraftFields, diffDraft, draftIssues, episodeLabel, rebaseDraft, sameDraft, sanitizeDraftPatch, summarizeProject,
 } from '../src/lib/contentFactory/project.ts';
-import { stepViews, launcherView, nextStep, IMPLEMENTED_STEPS, productionActivity, reachedStep, recordProgress } from '../src/lib/contentFactory/steps.ts';
+import { LAUNCHER_DONE_MS, stepViews, launcherView, nextStep, IMPLEMENTED_STEPS, productionActivity, reachedStep, recordProgress } from '../src/lib/contentFactory/steps.ts';
 import { factoryKeyAction } from '../src/lib/contentFactory/shortcutScope.ts';
 import { placeholderOverlay, previewScenes, sceneIndexAt } from '../src/lib/contentFactory/preview.ts';
 
@@ -135,6 +135,17 @@ test('launcher states: planning, waiting at the cap, error, running, done', () =
     'still:s4': { attempts: [{ status: 'done' }] },
   } }), { running: 1, waiting: 1, failed: 1, blocked: 0, focus: 'frames' });
   assert.deepEqual(productionActivity(null), { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null });
+  // With the plan: an item the plan dropped (s4 became a still) and a failed retry of a shown version are not errors.
+  const plan = { characters: [{ id: 'c1' }], scenes: [{ id: 's1', kind: 'still' }, { id: 's4', kind: 'still' }] };
+  assert.deepEqual(productionActivity({ items: {
+    'video:s4': { attempts: [{ status: 'failed' }] },
+    'still:s1': { attempts: [{ status: 'done' }, { status: 'failed' }] },
+    'char:c1': { attempts: [{ status: 'failed' }] },
+  } }, plan), { running: 0, waiting: 0, failed: 1, blocked: 0, focus: 'frames' });
+  // "Bölüm bitti" returns to idle after a few seconds.
+  const finished = [p('a', { step: 'done', updatedAt: 1_000 })];
+  assert.equal(launcherView(finished, false, 1_000 + LAUNCHER_DONE_MS - 1).tone, 'done');
+  assert.equal(launcherView(finished, false, 1_000 + LAUNCHER_DONE_MS).tone, 'idle');
 });
 
 test('launcher: jobs held for a sheet lock are not "running", and a click opens the episode on that step', () => {

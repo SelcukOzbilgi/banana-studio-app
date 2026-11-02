@@ -102,7 +102,7 @@ export function contentFactoryRpc(workspace, name, args = {}) {
   switch (name) {
     case 'list_content_factory_projects':
       // The works list and the launcher see real progress and the paid jobs in flight.
-      return projects(workspace).map(project => ({ ...summarizeProject(project), step: reachedStep(recordProgress(project)), activity: productionActivity(project.production) })).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)).slice(0, 500);
+      return projects(workspace).map(project => ({ ...summarizeProject(project), step: reachedStep(recordProgress(project)), activity: productionActivity(project.production, project.planState?.plan ?? null) })).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)).slice(0, 500);
     case 'get_content_factory_project': {
       const row = workspace.get(PROJECTS, requireId(args.p_id));
       return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? migrateProject(row) : null;

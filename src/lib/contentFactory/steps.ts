@@ -86,8 +86,26 @@ export function recordProgress(project: { step?: unknown; planState?: unknown; p
  */
 export interface ProjectActivity { running: number; waiting: number; failed: number; blocked: number; focus: FactoryStepId | null }
 const stepOfItem = (itemId: string): FactoryStepId => (itemId.startsWith('video:') ? 'video' : 'frames');
-export function productionActivity(production: unknown): ProjectActivity {
-  const items = isRecord(production) && isRecord(production.items) ? Object.entries(production.items) : [];
+/** Item ids the plan still produces (char:, still:, video:): only these can need the user. */
+function planItemIds(plan: unknown): Set<string> | null {
+  if (!isRecord(plan)) return null;
+  const ids = new Set<string>();
+  for (const character of Array.isArray(plan.characters) ? plan.characters : []) if (isRecord(character) && typeof character.id === 'string') ids.add(`char:${character.id}`);
+  for (const scene of Array.isArray(plan.scenes) ? plan.scenes : []) {
+    if (!isRecord(scene) || typeof scene.id !== 'string') continue;
+    ids.add(`still:${scene.id}`);
+    if (scene.kind === 'video') ids.add(`video:${scene.id}`);
+  }
+  return ids;
+}
+/**
+ * With the plan, items it no longer has (a scene switched to a still, a rewritten
+ * plan) are not counted; a failed retry of an item that still shows an older
+ * finished version is not an error the user has to fix.
+ */
+export function productionActivity(production: unknown, plan: unknown = null): ProjectActivity {
+  const inPlan = planItemIds(plan);
+  const items = (isRecord(production) && isRecord(production.items) ? Object.entries(production.items) : []).filter(([itemId]) => !inPlan || inPlan.has(itemId));
   const out: ProjectActivity = { running: 0, waiting: 0, failed: 0, blocked: 0, focus: null };
   let focusRank = 0;
   const attention = (itemId: string, rank: number) => { if (rank > focusRank) { focusRank = rank; out.focus = stepOfItem(itemId); } };
@@ -98,7 +116,7 @@ export function productionActivity(production: unknown): ProjectActivity {
     if (latest.status === 'paused_budget') { out.waiting += 1; attention(itemId, 3); }
     else if (latest.status === 'queued' && typeof latest.waitReason === 'string' && latest.waitReason.startsWith('needs_locked')) { out.blocked += 1; attention(itemId, 1); }
     else if (['queued', 'submitting', 'running', 'unknown'].includes(String(latest.status))) out.running += 1;
-    else if (latest.status === 'failed') { out.failed += 1; attention(itemId, 2); }
+    else if (latest.status === 'failed' && !hasResult(item)) { out.failed += 1; attention(itemId, 2); }
   }
   return out;
 }
@@ -119,13 +137,16 @@ export interface LauncherView {
  * flight) > waiting for a lock (approved jobs held until the user locks a sheet
  * or still) > done (the latest episode is finished) > idle.
  */
-export function launcherView(projects: readonly ProjectSummary[] | null, planning = false): LauncherView {
+/** "Bölüm bitti" shows this long after the episode was finished, then the launcher is idle again (10 §2.1). */
+export const LAUNCHER_DONE_MS = 10_000;
+export function launcherView(projects: readonly ProjectSummary[] | null, planning = false, now: number | null = null): LauncherView {
   const drafts = (projects ?? []).filter(project => project.status === 'draft');
   const latest = drafts.reduce<ProjectSummary | null>((best, project) => !best || project.updatedAt > best.updatedAt ? project : best, null);
   const of = (project: ProjectSummary, key: 'running' | 'waiting' | 'failed' | 'blocked') => project.activity?.[key] ?? 0;
   const total = (key: 'running' | 'waiting' | 'failed' | 'blocked') => drafts.reduce((sum, project) => sum + of(project, key), 0);
   const [running, waiting, failed, blocked] = [total('running'), total('waiting'), total('failed'), total('blocked')];
-  const tone: LauncherTone = planning ? 'planning' : waiting ? 'waiting' : failed ? 'error' : running ? 'running' : blocked ? 'waiting' : latest?.step === 'done' ? 'done' : 'idle';
+  const tone: LauncherTone = planning ? 'planning' : waiting ? 'waiting' : failed ? 'error' : running ? 'running' : blocked ? 'waiting'
+    : latest?.step === 'done' && (now == null || now - latest.updatedAt < LAUNCHER_DONE_MS) ? 'done' : 'idle';
   const count = tone === 'waiting' ? waiting + blocked : tone === 'error' ? failed : tone === 'running' ? running : 0;
   const key = tone === 'waiting' ? (waiting ? 'waiting' : 'blocked') : tone === 'error' ? 'failed' : tone === 'running' ? 'running' : null;
   const target = key ? drafts.filter(project => of(project, key) > 0).reduce<ProjectSummary | null>((best, project) => !best || project.updatedAt > best.updatedAt ? project : best, null) : null;

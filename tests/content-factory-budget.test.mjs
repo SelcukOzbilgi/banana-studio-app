@@ -49,6 +49,10 @@ test('older stored shapes are migrated on read', () => {
   assert.equal(migrateProject(row), row, 'current rows are returned unchanged');
   assert.equal(getBudgetCapUsd({ budgetCapUsd: '20' }), 20);
   assert.equal(getBudgetCapUsd(null), null);
+  // The server reads raw records: a missing or unreadable cap is the default cap the panel shows, never "no cap".
+  for (const raw of [{}, { budgetCapUsd: '$abc' }, { budgetCapUsd: { weird: 1 } }]) assert.equal(getBudgetCapUsd(raw), migrateProject({ id: 'p', ...raw }).budgetCapUsd ?? 10);
+  assert.equal(getBudgetCapUsd({}), 10);
+  assert.equal(getBudgetCapUsd({ budgetCapUsd: null }), null, 'an explicit "Yok" stays no cap');
 });
 
 test('server: a project saved with a text cap reads back numeric, saves and validates', () => {

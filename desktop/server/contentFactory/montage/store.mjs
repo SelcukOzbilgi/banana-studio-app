@@ -29,10 +29,21 @@ export function readMontageProject(workspace, id) {
   return row && row.schemaVersion === PROJECT_SCHEMA_VERSION ? row : null;
 }
 
-/** Whatever is stored, as a usable montage state (never throws). Edits are re-checked against the plan. */
+/** Saved edits without the scenes the plan no longer has (a rewritten plan with fewer or other scenes). */
+function editsForPlan(edits, sceneIds) {
+  if (!edits || typeof edits !== 'object' || Array.isArray(edits)) return edits;
+  const known = new Set(sceneIds);
+  return {
+    ...edits,
+    ...(Array.isArray(edits.order) ? { order: edits.order.filter(id => known.has(id)) } : {}),
+    ...(edits.scenes && typeof edits.scenes === 'object' && !Array.isArray(edits.scenes) ? { scenes: Object.fromEntries(Object.entries(edits.scenes).filter(([id]) => known.has(id))) } : {}),
+  };
+}
+
+/** Whatever is stored, as a usable montage state (never throws). Edits are re-checked against the plan; edits of scenes still in it are kept. */
 export function normalizeMontage(value, plan) {
   const state = value && typeof value === 'object' && value.version === MONTAGE_STATE_VERSION ? value : {};
-  const checked = plan ? sanitizeMontageEdits(state.edits ?? {}, planSceneIds(plan)) : { ok: false };
+  const checked = plan ? sanitizeMontageEdits(editsForPlan(state.edits ?? {}, planSceneIds(plan)), planSceneIds(plan)) : { ok: false };
   return {
     version: MONTAGE_STATE_VERSION,
     revision: Number.isSafeInteger(state.revision) ? state.revision : 0,

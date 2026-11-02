@@ -1,9 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Clapperboard, Loader2 } from 'lucide-react';
 import './factory.css';
 import { loadFactorySettings, openContentFactory, refreshFactoryProjects, setFactoryPlanning, useFactoryUi } from '../../services/contentFactoryService';
 import { getFactoryPlanRun } from '../../services/contentFactoryPlanService';
-import { launcherView } from '../../lib/contentFactory/steps';
+import { LAUNCHER_DONE_MS, launcherView } from '../../lib/contentFactory/steps';
 import { t } from '../../lib/contentFactory/i18n';
 
 const LAUNCHER_POLL_MS = 3000;
@@ -36,7 +36,16 @@ export function ContentFactoryLauncher() {
   }, [planningId, ui.open]);
   const language = ui.language;
   const planning = ui.open ? null : ui.planning?.status === 'cancelled' ? null : ui.planning?.status ?? null;
-  const view = launcherView(ui.projects, planning === 'running');
+  const [now, setNow] = useState(() => Date.now());
+  const view = launcherView(ui.projects, planning === 'running', now);
+  // "Bölüm bitti" fades back to the idle draft count after a few seconds.
+  const doneAt = view.tone === 'done' ? view.latest?.updatedAt ?? null : null;
+  useEffect(() => {
+    if (doneAt == null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, doneAt + LAUNCHER_DONE_MS - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [doneAt]);
+  useEffect(() => { setNow(Date.now()); }, [ui.projects]);
   // Paid jobs keep moving with the panel closed: refresh the list while any run.
   // Paused or lock-blocked jobs only move after the user acts in the panel, so only running ones are polled.
   const jobsActive = !ui.open && view.tone === 'running';

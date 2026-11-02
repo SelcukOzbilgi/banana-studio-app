@@ -549,3 +549,29 @@ test('Gemini runner carries the native session marker that desktop requireUser c
     setWorkspace(undefined);
   }
 });
+
+test('normalizePlan: character and scene ids the production cannot key are rewritten, with every reference', async () => {
+  const { planItems } = await import('../desktop/server/contentFactory/generate/model.mjs');
+  const { validPlan: fixture } = await import('./fixtures/content-factory-plan.mjs');
+  const raw = fixture();
+  const old = raw.characters[0].id;
+  raw.characters[0].id = 'char_çınar';
+  raw.characters[1].id = 'char çınar!';
+  for (const scene of raw.scenes) scene.characterIds = scene.characterIds.map(id => (id === old ? 'char_çınar' : id === fixture().characters[1].id ? 'char çınar!' : id));
+  raw.scenes[2].id = 'sahne 3';
+  const { plan, fixes } = normalizePlan(raw, format, { lang: 'tr' });
+  assert.equal(plan.characters[0].id, 'char_cinar');
+  assert.equal(plan.characters[1].id, 'char_cinar_2', 'unique after folding');
+  assert.equal(plan.scenes[2].id, 'sahne_3');
+  assert.ok(plan.scenes.some(s => s.characterIds.includes('char_cinar')));
+  assert.ok(!plan.scenes.some(s => s.characterIds.some(id => !/^[A-Za-z0-9_-]+$/.test(id))));
+  assert.ok(fixes.some(f => f.path === 'characters[0].id'));
+  // Every character gets a sheet and is a dependency of its stills; every scene gets a still.
+  const items = planItems(plan);
+  assert.ok(items.some(i => i.id === 'char:char_cinar'));
+  assert.ok(items.find(i => i.id === 'still:s01').deps.includes(`char:${plan.scenes[0].characterIds[0]}`));
+  assert.equal(items.filter(i => i.kind === 'still').length, plan.scenes.length);
+  // A plan edited to an unsafe id is invalid.
+  const edited = structuredClone(plan); edited.scenes[0].id = 'ş 1';
+  assert.ok(validatePlan(edited, format, { lang: 'tr' }).errors.some(e => e.code === 'unsafe_id'));
+});

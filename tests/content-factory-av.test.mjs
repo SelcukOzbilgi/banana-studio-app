@@ -351,3 +351,43 @@ test('client helpers mirror the server: trims, file names, blockers and strings'
     assert.ok(MESSAGES.tr[key]?.trim(), `TR string for ${key}`);
   }
 });
+
+test('video adapter: a billed-looking failure and a deleted row are "maybe charged"; two builds log a clip once', async () => {
+  const usage = () => store.execute({ table: 'usage_logs', op: 'select', columns: '*' }, true).data ?? [];
+  let answer = { status: 'FAILED', error: 'Wiro could not generate this video (task t1): boom Wiro does not bill failed tasks.' };
+  const seedance = async (req, res) => res.status(200).json(answer);
+  const adapter = createVideoAdapter({ workspace: store, seedance });
+  const row = id => store.put('generations', id, { id, user_id: store.user.id, type: 'video', status: 'processing', task_id: `bs_wiro_seedance-2.5_${id}`, prompt: 'p', metadata: {} });
+  row('cf_f1');
+  assert.equal((await adapter.poll({ generationId: 'cf_f1' })).charged, false, 'Wiro bills no failed task');
+  answer = { status: 'FAILED', error: 'Wiro task t2 finished without a usable video. Check Wiro usage before generating again.' };
+  row('cf_f2');
+  assert.equal((await adapter.poll({ generationId: 'cf_f2' })).charged, null, 'a finished task without output may be billed');
+  // The row was deleted in the gallery while the clip rendered.
+  const gone = await adapter.poll({ generationId: 'cf_deleted' });
+  assert.deepEqual([gone.status, gone.charged], ['missing', null]);
+
+  // Two app builds reach SUCCEEDED for the same clip: one usage row.
+  answer = { status: 'SUCCEEDED', actualCostUsd: 1.25 };
+  row('cf_ok');
+  const [a, b] = await Promise.all([adapter.poll({ generationId: 'cf_ok' }), createVideoAdapter({ workspace: store, seedance }).poll({ generationId: 'cf_ok' })]);
+  assert.deepEqual([a.status, b.status], ['done', 'done']);
+  assert.equal(usage().length, 1);
+  assert.equal(store.get('generations', 'cf_ok').metadata.cfUsageLogged, true);
+});
+
+test('core: a deleted clip row after the Run counts as maybe charged, not free', async () => {
+  const id = newProject();
+  approvedStill(id, 's01');
+  const video = fakeVideo();
+  const core = createGenerationCore({ workspace: store, adapters: { video: video.adapter }, prices: () => ({ imageUsd: null, videoClipUsd: null }), pollMs: 0 });
+  const quote = core.quote(id, { items: ['video:s01'] });
+  core.approve(id, { lines: quote.lines.map(({ itemId, n }) => ({ itemId, n })), totalUsd: quote.totalUsd });
+  await core.tick();
+  const attempt = read(id).production.items['video:s01'].attempts[0];
+  video.results.set(attempt.generationId, { status: 'missing', charged: null, error: 'deleted' });
+  await core.tick();
+  const failed = read(id).production.items['video:s01'].attempts[0];
+  assert.deepEqual([failed.status, failed.charged], [STATUS.FAILED, null]);
+  assert.equal(core.view(id).budget.spentUsd, Math.round((attempt.estimateUsd + 0.063) * 1e4) / 1e4, 'counted at its estimate (plus the approved still)');
+});
