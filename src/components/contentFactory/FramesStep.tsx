@@ -221,16 +221,18 @@ function ItemActions({ language, item, kind, price, mode, inCart, production, pr
   const state = itemState(item);
   const latest = latestAttempt(item);
   const shown = shownAttempt(item);
-  const lockKey: MessageKey = kind === 'character' ? (item?.locked ? 'frames.unlock' : 'frames.lock') : (item?.locked ? 'frames.unapproveStill' : 'frames.approveStill');
+  // Locked under an older plan: the lock no longer counts; locking again keeps this version for the current plan (free).
+  const relock = !!item?.locked && !!item.stale;
+  const lockKey: MessageKey = relock ? 'frames.relock' : kind === 'character' ? (item?.locked ? 'frames.unlock' : 'frames.lock') : (item?.locked ? 'frames.unapproveStill' : 'frames.approveStill');
   const busy = isBusy(item);
   const button = 'flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-50';
   const generateLabel = mode === 'cart' && inCart ? t(language, 'frames.inCart')
     : mode === 'cart' ? t(language, 'frames.addToCart', { price })
     : t(language, shown ? 'frames.regenerate' : 'frames.generate', { price });
   return <div className="flex flex-wrap items-center gap-1.5">
-    {shown && !busy && <button type="button" onClick={() => item && void production.lock(item.id, !item.locked)}
-      className={`${button} ${item?.locked ? 'border-white/10 text-gray-300 hover:bg-white/[0.05]' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'}`}>
-      {item?.locked ? <Unlock size={11} /> : <Lock size={11} />}{t(language, lockKey)}
+    {shown && !busy && <button type="button" onClick={() => item && void production.lock(item.id, relock || !item.locked)}
+      className={`${button} ${item?.locked && !relock ? 'border-white/10 text-gray-300 hover:bg-white/[0.05]' : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'}`}>
+      {item?.locked && !relock ? <Unlock size={11} /> : <Lock size={11} />}{t(language, lockKey)}
     </button>}
     {latest?.status === 'paused_budget' && <button type="button" onClick={onResume} className={`${button} border-amber-300/30 text-amber-200 hover:bg-amber-500/10`}>{t(language, 'cart.resume', { total: formatUsd(language, latest.estimateUsd) })}</button>}
     {busy && <button type="button" onClick={() => item && void production.cancel(item.id)} className={`${button} border-white/10 text-gray-300 hover:bg-white/[0.05]`}><X size={11} />{t(language, 'frames.cancel')}</button>}

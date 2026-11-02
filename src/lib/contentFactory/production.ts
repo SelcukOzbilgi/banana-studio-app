@@ -127,7 +127,7 @@ export function phaseProgress(view: ProductionView | null, phase: ProductionPhas
     // A result of an older plan is not done for this plan (the server neither sends nor renders it as current).
     done: items.filter(item => !!shownAttempt(item) && !item.stale).length, total: items.length,
     running: items.filter(item => IN_FLIGHT.has(latestAttempt(item)?.status as AttemptStatus)).length,
-    locked: items.filter(item => item.locked).length,
+    locked: items.filter(item => item.locked && !item.stale).length,
   };
 }
 
