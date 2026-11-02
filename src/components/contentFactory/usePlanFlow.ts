@@ -174,11 +174,15 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
 
 type EnhanceStatus = 'idle' | 'running' | 'done' | 'error';
 /** Fork: topic Enhance for the setup step: the suggestion waits for Accept/Reject; Undo restores the previous topic. */
+/** Same cap as the server (ENHANCE_INSTRUCTION_MAX_CHARS). */
+export const ENHANCE_NOTE_MAX = 500;
+
 export function useTopicEnhance(input: { language: FactoryLanguage; topic: string; formatId: string | null; projectId: string | null; onChange: (patch: DraftPatch) => void }) {
   const [status, setStatus] = useState<EnhanceStatus>('idle');
   const [result, setResult] = useState<TopicEnhanceResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [undoTopic, setUndoTopic] = useState<string | null>(null);
+  const [note, setNote] = useState('');
   const abort = useRef<AbortController | null>(null);
   const latest = useRef(input); latest.current = input;
 
@@ -192,7 +196,7 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
     if (previous === input.projectId || (previous === null && input.projectId !== null)) return;
     episode.current.generation += 1;
     abort.current?.abort(); abort.current = null;
-    setStatus('idle'); setResult(null); setError(null); setUndoTopic(null);
+    setStatus('idle'); setResult(null); setError(null); setUndoTopic(null); setNote('');
   }, [input.projectId]);
   // The undo offer fades after 10 s (10 §5).
   useEffect(() => {
@@ -201,31 +205,46 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
     return () => window.clearTimeout(timer);
   }, [undoTopic]);
 
-  const run = useCallback(async () => {
-    const { language, topic, formatId, projectId } = latest.current;
-    if (!topic.trim()) return;
+  // Enhance-again rounds refine the shown suggestion; the chain keeps the topic the user had before the first round (undo target).
+  const shown = useRef<TopicEnhanceResult | null>(null); shown.current = result;
+  const send = useCallback(async (topic: string, refine: { previousSuggestion: string; instruction: string } | null) => {
+    const { language, formatId, projectId } = latest.current;
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
     const generation = episode.current.generation;
-    setStatus('running'); setError(null); setResult(null);
+    // An enhance-again round keeps the current suggestion on screen until the new one arrives (or it fails or is stopped).
+    setStatus('running'); setError(null); if (!refine) setResult(null);
     try {
-      const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language }, controller.signal);
+      const value = await enhanceFactoryTopic({ topic, formatId, projectId, lang: language, ...refine }, controller.signal);
       if (controller.signal.aborted || episode.current.generation !== generation) return;
-      setResult(value); setStatus('done');
+      setResult({ ...value, originalTopic: topic }); setStatus('done');
+      if (refine) setNote('');
     } catch (reason) {
       if (controller.signal.aborted || episode.current.generation !== generation) { if (episode.current.generation === generation) setStatus('idle'); return; }
       setError(requestErrorText(reason, language, t(language, 'enhance.error'))); setStatus('error');
     }
   }, []);
+  const run = useCallback(async () => {
+    const { topic } = latest.current;
+    if (!topic.trim()) return;
+    setNote('');
+    await send(topic, null);
+  }, [send]);
+  const runAgain = useCallback(async () => {
+    const current = shown.current;
+    if (!current) return;
+    await send(current.originalTopic, { previousSuggestion: current.improvedTopic, instruction: note.trim().slice(0, ENHANCE_NOTE_MAX) });
+  }, [send, note]);
   const stop = useCallback(() => { abort.current?.abort(); setStatus('idle'); }, []);
   const accept = useCallback(() => {
     if (!result) return;
-    setUndoTopic(latest.current.topic);
+    abort.current?.abort(); abort.current = null;
+    setUndoTopic(result.originalTopic);
     latest.current.onChange({ topic: result.improvedTopic });
-    setResult(null); setStatus('idle');
+    setResult(null); setStatus('idle'); setNote('');
   }, [result]);
-  const reject = useCallback(() => { setResult(null); setStatus('idle'); setError(null); }, []);
+  const reject = useCallback(() => { abort.current?.abort(); abort.current = null; setResult(null); setStatus('idle'); setError(null); setNote(''); }, []);
   const undo = useCallback(() => {
     if (undoTopic === null) return;
     latest.current.onChange({ topic: undoTopic });
@@ -236,7 +255,7 @@ export function useTopicEnhance(input: { language: FactoryLanguage; topic: strin
     onChange({ topic: topicWithHook(topic, hook, t(language, 'enhance.hookLabel')) });
   }, []);
 
-  return { status, result, error, undoTopic, run, stop, accept, reject, undo, pickHook };
+  return { status, result, error, undoTopic, note, setNote, run, runAgain, stop, accept, reject, undo, pickHook };
 }
 export type TopicEnhanceController = ReturnType<typeof useTopicEnhance>;
 

@@ -265,7 +265,8 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     let estimateUsd = null;
     if (provider === 'gemini' && project) {
       // Small but paid: it must fit the episode cap with what the episode already committed, and it is counted there.
-      estimateUsd = estimateGeminiUsd({ promptChars: String(req.body?.topic ?? '').length + 6000, outputTokens: ENHANCE_OUTPUT_TOKENS }, clock.now());
+      const refineChars = String(req.body?.previousSuggestion ?? '').length + String(req.body?.instruction ?? '').length;
+      estimateUsd = estimateGeminiUsd({ promptChars: String(req.body?.topic ?? '').length + refineChars + 6000, outputTokens: ENHANCE_OUTPUT_TOKENS }, clock.now());
       const money = episodeMoney(workspace, { projectId: project.id });
       if (overCap(money, estimateUsd)) return res.status(402).json({ error: routeError('over_budget')[lang], code: 'over_budget', messages: routeError('over_budget'), estimateUsd });
     }
@@ -277,7 +278,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     try {
       const result = await enhanceTopic({
         // A draft with its own style is enhanced against that style, not the preset.
-        topic: req.body?.topic, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider, lang,
+        topic: req.body?.topic, previousSuggestion: req.body?.previousSuggestion, instruction: req.body?.instruction, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider, lang,
         characters: project ? seriesCharacters(workspace, project) : [], signal: abort.signal,
       }, ((deps) => Object.fromEntries(Object.entries(deps).map(([key, fn]) => [key, request => { sent = true; return fn(request); }])))(buildRunners(req)));
       const label = `Content Factory · topic: ${result.originalTopic}`;
@@ -296,7 +297,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
         if (project && estimateUsd != null && error.code === 'aborted') recordSideCost(workspace, project.id, { kind: 'gemini_enhance', usd: null, estimateUsd, label, at: clock.now() });
       }
       const body = planErrorBody(error);
-      const status = error.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long'].includes(error.code) ? 400 : error.code === 'provider_unavailable' ? 503 : 502;
+      const status = error.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long', 'bad_refine'].includes(error.code) ? 400 : error.code === 'provider_unavailable' ? 503 : 502;
       log(`[content-factory] enhance status=${status} provider=${provider}`);
       if (res.writableEnded || res.destroyed) return;
       return res.status(status).json({ error: body[lang], code: body.code, messages: body });
