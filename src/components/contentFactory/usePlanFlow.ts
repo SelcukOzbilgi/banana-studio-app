@@ -58,15 +58,15 @@ export function usePlanRun(projectId: string | null, language: FactoryLanguage, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, running, runId]);
 
-  const start = useCallback(async (id: string, mode: 'plan' | 'critique' = 'plan'): Promise<boolean> => {
+  const start = useCallback(async (id: string, mode: 'plan' | 'critique' | 'revise' = 'plan', instruction?: string): Promise<boolean> => {
     setStartError(null);
-    try { setRun(await startFactoryPlan(id, language, mode)); return true; }
+    try { setRun(await startFactoryPlan(id, language, mode, undefined, instruction)); return true; }
     catch (error) {
       // A paid (Gemini) run: the server quoted it; it starts only after the user approves that amount.
       const estimate = error instanceof FactoryRequestError && error.code === 'paid_confirm' ? Number(error.data?.estimateUsd) : NaN;
       if (Number.isFinite(estimate)) {
         if (!window.confirm(t(language, 'plan.paidConfirm', { cost: formatUsd(language, estimate) }))) return false;
-        try { setRun(await startFactoryPlan(id, language, mode, estimate)); return true; }
+        try { setRun(await startFactoryPlan(id, language, mode, estimate, instruction)); return true; }
         catch (again) { setStartError(requestErrorText(again, language, t(language, 'plan.startError'))); return false; }
       }
       setStartError(requestErrorText(error, language, t(language, 'plan.startError'))); return false;

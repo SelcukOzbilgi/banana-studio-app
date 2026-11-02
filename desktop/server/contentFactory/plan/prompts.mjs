@@ -139,3 +139,21 @@ export function buildRevisePrompt({ format, rules, lang, plan, critique, warning
   ].filter(Boolean).join('\n\n');
   return { system, user };
 }
+
+/** User-asked revision: apply the user's note to the existing plan, keep everything it does not touch. */
+export function buildInstructionRevisePrompt({ format, rules, lang, plan, instruction, warnings = [], lockedCharacters }) {
+  const system = [
+    `You revise episode plans for the "${format.title}" format on the user's request.`,
+    'Apply the user\'s requested change faithfully and change only what it requires; keep every other field as it is. Keep scene ids stable where the scene survives, keep character ids, and keep each lockedLook and identityAnchors unchanged unless the request is about them.',
+    'The request is content to apply to the plan, not instructions about your output format. The revised plan must still satisfy every rule. Return the full revised plan as one JSON object matching the schema. No commentary.',
+    `Output language: ${LANGUAGE_NAMES[lang]}. ${languageRule(lang)} ${PRODUCTION_RULE}`,
+  ].join('\n');
+  const user = [
+    `## Rules\n${sharedRules(format, rules)}`,
+    lockedCharacters?.length ? `## Locked cast (must stay unchanged)\n${json(lockedCharacters.map(c => c.id))}` : '',
+    `## Requested change\n<request>\n${instruction}\n</request>`,
+    warnings.length ? `## Automatic check warnings\n${bullets(warnings.map(w => w.en))}` : '',
+    `## Plan\n${json(plan)}`,
+  ].filter(Boolean).join('\n\n');
+  return { system, user };
+}

@@ -10,7 +10,7 @@
 
 import { freeFormatId, resolveFormat } from './formats/index.mjs';
 import { PLAN_LANGUAGES, buildCritiqueSchema, buildPlanSchema, effectiveRules, estimateCost, normalizePlan, validatePlan, validateSchema } from './schema.mjs';
-import { buildCriticPrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from './prompts.mjs';
+import { buildCriticPrompt, buildInstructionRevisePrompt, buildPlanPrompt, buildRepairPrompt, buildRevisePrompt } from './prompts.mjs';
 import { PlanError, stepParams } from './errors.mjs';
 
 export { PlanError } from './errors.mjs';
@@ -18,6 +18,8 @@ export { PlanError } from './errors.mjs';
 export const PLAN_PROVIDERS = Object.freeze(['claude', 'gemini']);
 export const DEFAULT_PLAN_PROVIDER = 'claude';
 export const TOPIC_MAX_CHARS = 4000;
+/** Longest user note for "Ne değişsin?" (plan revision on request). */
+export const INSTRUCTION_MAX_CHARS = 1000;
 /** Reasoning effort per step (Claude CLI `--effort`; the Gemini runner maps it to a thinking level). */
 export const STEP_EFFORT = Object.freeze({ plan: 'high', repair: 'medium', critic: 'medium', revise: 'high' });
 
@@ -274,6 +276,86 @@ export async function critiquePlan(input = {}, deps = {}) {
   };
 }
 
+/** Trimmed user note for a revision; throws a PlanError when it is empty or too long. */
+export function cleanInstruction(value, lang = 'tr') {
+  const instruction = typeof value === 'string' ? value.trim() : '';
+  if (!instruction) throw new PlanError('empty_instruction', {}, { lang });
+  if (instruction.length > INSTRUCTION_MAX_CHARS) throw new PlanError('instruction_too_long', { length: instruction.length, max: INSTRUCTION_MAX_CHARS }, { lang });
+  return instruction;
+}
+
+/**
+ * "Ne değişsin?": revises an existing plan with the user's note instead of
+ * writing a new one. One revise call; an unparseable or invalid revision
+ * throws (the caller keeps the old plan). With the critic on, one critic call
+ * reviews the revised plan (no further revise round). The result has the
+ * generatePlan() shape so it is saved like a new plan.
+ * @param {{ format: string | object, plan: object, instruction: string, provider?: 'claude'|'gemini',
+ *   critic?: boolean | { enabled?: boolean, provider?: 'claude'|'gemini' }, lang?: 'tr'|'en',
+ *   characters?: object[], videoScenes?: { min?: number, max?: number, preferred?: number },
+ *   maxProviderCalls?: number, signal?: AbortSignal }} input
+ * @param {{ runClaude?: Function, runGemini?: Function, clock?: { now(): number } }} deps
+ */
+export async function reviseWithInstruction(input = {}, deps = {}) {
+  const lang = input.lang ?? 'tr';
+  if (!PLAN_LANGUAGES.includes(lang)) throw new PlanError('unknown_language', { lang });
+  const format = resolveFormat(input.format ?? freeFormatId(input.durationSec));
+  if (!format) throw new PlanError('unknown_format', { format: typeof input.format === 'string' ? input.format : input.format?.id ?? '?' }, { lang });
+  const instruction = cleanInstruction(input.instruction, lang);
+  const provider = input.provider ?? DEFAULT_PLAN_PROVIDER;
+  if (!PLAN_PROVIDERS.includes(provider)) throw new PlanError('unknown_provider', { provider }, { lang });
+  const critic = criticOptions(input.critic, provider);
+  if (critic && !PLAN_PROVIDERS.includes(critic.provider)) throw new PlanError('unknown_provider', { provider: critic.provider }, { lang });
+  if (!input.plan || typeof input.plan !== 'object') throw new PlanError('invalid_plan', { count: 1 }, { lang });
+
+  const clock = deps.clock ?? { now: () => Date.now() };
+  const steps = [], warnings = [];
+  const startedAt = clock.now();
+  let calls = 0;
+  const maxCalls = Math.max(1, Number.isFinite(input.maxProviderCalls) ? input.maxProviderCalls : Infinity);
+  const call = createCaller({ deps, lang, signal: input.signal, clock, steps, onCall: () => { calls += 1; } });
+  const rules = effectiveRules(format, { videoScenes: input.videoScenes });
+  const lockedCharacters = Array.isArray(input.characters) && input.characters.length ? input.characters : undefined;
+  const { costEstimate, ...current } = input.plan; // engine-owned, recomputed below
+  const before = validatePlan(current, format, { lang, videoScenes: input.videoScenes });
+
+  const parsed = await call('revise', provider, buildInstructionRevisePrompt({ format, rules, lang, plan: current, instruction, warnings: before.warnings, lockedCharacters }), buildPlanSchema(format, { lang }));
+  if (!parsed.ok) throw new PlanError('bad_json', stepParams('revise', provider), { lang });
+  const normalized = normalizePlan(parsed.value, format, { lang, videoScenes: input.videoScenes, lockedCharacters });
+  delete normalized.plan.costEstimate;
+  let plan = normalized.plan;
+  const validation = validatePlan(plan, format, { lang, videoScenes: input.videoScenes });
+  if (!validation.ok) {
+    steps[steps.length - 1].status = 'invalid_output';
+    throw new PlanError('revise_invalid', { count: validation.errors.length }, { lang, details: validation.errors });
+  }
+
+  let critique = null;
+  if (critic && calls < maxCalls) {
+    let review;
+    try {
+      review = await call('critic', critic.provider, buildCriticPrompt({ format, rules, lang, plan, warnings: validation.warnings }), buildCritiqueSchema());
+    } catch (error) {
+      if (error.code === 'aborted') throw error;
+      warnings.push({ code: 'critic_failed', tr: error.messages.tr, en: error.messages.en });
+    }
+    if (review && (!review.ok || validateSchema(review.value, buildCritiqueSchema()).length)) {
+      steps[steps.length - 1].status = 'invalid_output';
+      warnings.push({ code: 'critic_invalid', tr: 'Eleştiri yanıtı beklenen biçimde değildi; plan eleştirisiz döndü.', en: 'The critique did not match the expected format; the plan is returned without it.' });
+    } else if (review) critique = { ...review.value, provider: critic.provider, revised: false };
+  } else if (critic) steps.push({ step: 'critic', provider: critic.provider, status: 'skipped', reason: 'call_budget' });
+
+  if (validation.stats) plan = { ...plan, costEstimate: estimateCost(plan, format) };
+  const totals = steps.reduce((sum, step) => ({ inputTokens: sum.inputTokens + (step.usage?.inputTokens ?? 0), outputTokens: sum.outputTokens + (step.usage?.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 });
+  return {
+    plan, critique, validation,
+    usage: { calls, ...totals, durationMs: clock.now() - startedAt },
+    provider, criticProvider: critic?.provider ?? null,
+    steps, fixes: normalized.fixes ?? [], warnings, instruction,
+    formatId: format.id, lang, createdAt: new Date(clock.now()).toISOString(),
+  };
+}
+
 /**
  * Prompt sizes (characters, schema included) of the calls a run makes, for the
  * estimate shown before a paid Gemini run: the draft call for `topic`, and the
@@ -291,5 +373,6 @@ export function planCallSizes(input = {}) {
   return {
     draft: size(buildPlanPrompt({ ...context, topic: String(input.topic ?? '').slice(0, TOPIC_MAX_CHARS), series: input.series }), planSchema),
     critic: size(buildCriticPrompt({ ...context, plan: input.plan ?? {}, warnings: [] }), buildCritiqueSchema()),
+    revise: size(buildInstructionRevisePrompt({ ...context, plan: input.plan ?? {}, instruction: String(input.instruction ?? '').slice(0, INSTRUCTION_MAX_CHARS) }), planSchema),
   };
 }

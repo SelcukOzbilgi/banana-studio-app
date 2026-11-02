@@ -1,6 +1,7 @@
 // Fork: Content Factory text endpoints for the desktop server.
 //   POST /api/content-factory-enhance        topic Enhance (one schema'd call, answers directly)
-//   POST /api/content-factory-plan           start a plan run ({ projectId, mode?: 'plan'|'critique' })
+//   POST /api/content-factory-plan           start a plan run ({ projectId, mode?: 'plan'|'critique'|'revise', instruction? })
+//                                            'revise' applies the user's "Ne değişsin?" note to the saved plan
 //   GET  /api/content-factory-plan?projectId progress / result of the latest run (polled)
 //   POST /api/content-factory-plan-cancel    stop the running plan ({ projectId })
 //   POST /api/content-factory-preview        compose a draft HyperFrames preview from the saved plan
@@ -12,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { requireUser } from '../auth.mjs';
 import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
-import { PlanError, critiquePlan, generatePlan, planCallSizes } from './plan/engine.mjs';
+import { PlanError, cleanInstruction, critiquePlan, generatePlan, planCallSizes, reviseWithInstruction } from './plan/engine.mjs';
 import { episodeMoney, estimateGeminiUsd, geminiUsageUsd, overCap, recordSideCost } from './generate/sideCosts.mjs';
 import { resolveFormat } from './plan/formats/index.mjs';
 import { planStateFormat, projectFormat } from './styles/format.mjs';
@@ -41,14 +42,20 @@ const PLAN_OUTPUT_TOKENS = 16_000, CRITIC_OUTPUT_TOKENS = 8_000, PLAN_JSON_CHARS
  * the critic on, the critic and one revise call (a repair call is rare and not
  * included). A critique run is one critic call on the saved plan.
  */
-export function estimatePlanRunUsd(project, mode, { critic = true, characters = [], now = Date.now() } = {}) {
+export function estimatePlanRunUsd(project, mode, { critic = true, characters = [], instruction = '', now = Date.now() } = {}) {
   const state = project.planState;
+  const onSaved = mode === 'critique' || mode === 'revise';
   const sizes = planCallSizes({
-    format: mode === 'critique' ? planStateFormat(state) : projectFormat(project), topic: project.topic, lang: state?.lang ?? 'tr',
-    series: { title: project.seriesTitle, episodeNumber: project.episodeNumber }, characters, plan: mode === 'critique' ? state?.plan : undefined,
+    format: onSaved ? planStateFormat(state) : projectFormat(project), topic: project.topic, lang: state?.lang ?? 'tr',
+    series: { title: project.seriesTitle, episodeNumber: project.episodeNumber }, characters, plan: onSaved ? state?.plan : undefined, instruction,
   });
   if (!sizes) return null;
   if (mode === 'critique') return estimateGeminiUsd({ promptChars: sizes.critic, outputTokens: CRITIC_OUTPUT_TOKENS }, now);
+  if (mode === 'revise') {
+    // One revise call on the saved plan, and with the critic on, one critic call on the revised plan.
+    const revise = estimateGeminiUsd({ promptChars: sizes.revise, outputTokens: PLAN_OUTPUT_TOKENS }, now);
+    return critic ? Math.round((revise + estimateGeminiUsd({ promptChars: sizes.critic, outputTokens: CRITIC_OUTPUT_TOKENS }, now)) * 100) / 100 : revise;
+  }
   const draft = estimateGeminiUsd({ promptChars: sizes.draft, outputTokens: PLAN_OUTPUT_TOKENS }, now);
   if (!critic) return draft;
   const review = estimateGeminiUsd({ promptChars: sizes.critic + PLAN_JSON_CHARS, outputTokens: CRITIC_OUTPUT_TOKENS }, now);
@@ -61,6 +68,7 @@ const ROUTE_MESSAGES = {
   busy: { tr: 'Aynı anda en fazla iki plan yazılabilir. Birinin bitmesini bekle.', en: 'At most two plans run at once. Wait for one to finish.' },
   no_plan: { tr: 'Eleştirilecek bir plan yok.', en: 'There is no plan to critique.' },
   conflict: { tr: 'Plan bu sırada değişti; eleştiri kaydedilmedi. Yeniden çalıştır.', en: 'The plan changed meanwhile; the critique was not saved. Run it again.' },
+  revise_conflict: { tr: 'Plan bu sırada başka yerde düzenlendi; düzeltme üzerine yazılmadı. Yeniden dene.', en: 'The plan was edited elsewhere meanwhile; the revision was not written over it. Try again.' },
   plan_conflict: { tr: 'Plan bu sırada başka yerde düzenlendi; yeni plan üzerine yazılmadı. Yeniden oluştur.', en: 'The plan was edited elsewhere meanwhile; the new plan was not written over it. Generate it again.' },
   deleted: { tr: 'Bölüm silindi; plan durduruldu.', en: 'The episode was deleted; the plan was stopped.' },
   paid_confirm: { tr: 'Gemini ücretli; önce tahmini tutarı onayla.', en: 'Gemini is paid; confirm the estimate first.' },
@@ -162,6 +170,22 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
           if (error.code === 'CF_CONFLICT') { run.status = 'failed'; run.error = routeError('conflict'); return; }
           throw error;
         }
+      } else if (run.mode === 'revise') {
+        const state = project.planState;
+        const result = await reviseWithInstruction({
+          format: planStateFormat(state), plan: state.plan, instruction: run.instruction, provider: run.provider, critic: run.critic, lang: run.lang,
+          videoScenes: reviewVideoScenes(state.plan), characters: seriesCharacters(workspace, project), signal: run.abort.signal,
+        }, { ...tracked(run, deps), clock });
+        if (run.abort.signal.aborted) throw new PlanError('aborted', {}, { lang: run.lang });
+        // Saved like a new plan (new generation), so later steps see the plan changed; the style travels with it.
+        let saved;
+        try { saved = savePlanResult(workspace, project.id, result, state.planRevision, state.style ?? null); }
+        catch (error) {
+          if (error.code === 'CF_CONFLICT') { run.status = 'failed'; run.error = routeError('revise_conflict'); return; }
+          throw error;
+        }
+        run.planRevision = saved.planState.planRevision;
+        run.warnings = result.warnings;
       } else {
         const result = await generatePlan({
           format: projectFormat(project), topic: project.topic, provider: run.provider, critic: run.critic, lang: run.lang,
@@ -187,7 +211,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     } finally {
       run.finishedAt = clock.now(); run.stage = null;
       log(`[content-factory] ${run.mode} status=${run.status} provider=${run.provider} calls=${run.steps.length} ms=${run.finishedAt - run.startedAt}`);
-      const label = `Content Factory · ${run.mode === 'critique' ? 'critic' : 'plan'}: ${project.topic}`;
+      const label = `Content Factory · ${run.mode === 'critique' ? 'critic' : run.mode === 'revise' ? 'revise' : 'plan'}: ${project.topic}`;
       if (run.steps.length && run.provider === 'gemini') {
         // A call that may have been billed without a known price counts at the estimate (once per run, approximate).
         const known = Math.round(run.usd * 1e6) / 1e6;
@@ -211,13 +235,19 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
     const lang = factoryLanguage(workspace, req.body?.lang);
-    const mode = req.body?.mode === 'critique' ? 'critique' : 'plan';
+    const mode = req.body?.mode === 'critique' || req.body?.mode === 'revise' ? req.body.mode : 'plan';
     let project;
     try { project = readProject(workspace, req.body?.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); }
     const reject = (status, code) => res.status(status).json({ error: routeError(code)[lang], code, messages: routeError(code) });
     if (!project) return reject(404, 'not_found');
     if (mode === 'plan' && !projectFormat(project)) return reject(400, 'unknown_format');
-    if (mode === 'critique' && !project.planState?.plan) return reject(409, 'no_plan');
+    if (mode !== 'plan' && !project.planState?.plan) return reject(409, 'no_plan');
+    let instruction = null;
+    if (mode === 'revise') {
+      try { instruction = cleanInstruction(req.body?.instruction, lang); }
+      catch (error) { const body = planErrorBody(error); return res.status(400).json({ error: body[lang], code: body.code, messages: body }); }
+      if (!planStateFormat(project.planState)) return reject(400, 'unknown_format');
+    }
     if (runs.get(project.id)?.status === 'running') return reject(409, 'running');
     if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNNING) return reject(429, 'busy');
     const provider = factoryProvider(workspace);
@@ -225,7 +255,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     let estimateUsd = null;
     if (provider === 'gemini') {
       // Paid: quoted from the prompt sizes, confirmed by the user, and inside the episode cap with what it already committed.
-      estimateUsd = estimatePlanRunUsd(project, mode, { critic, characters: mode === 'plan' ? seriesCharacters(workspace, project) : [], now: clock.now() });
+      estimateUsd = estimatePlanRunUsd(project, mode, { critic, characters: mode === 'critique' ? [] : seriesCharacters(workspace, project), instruction: instruction ?? '', now: clock.now() });
       const money = episodeMoney(workspace, { projectId: project.id });
       const quote = { estimateUsd, budgetCapUsd: money.capUsd, committedUsd: money.committedUsd, overBudget: estimateUsd != null && overCap(money, estimateUsd) };
       if (!Number.isFinite(req.body?.confirmUsd) || estimateUsd == null || Math.abs(req.body.confirmUsd - estimateUsd) > 1e-9) return res.status(402).json({ error: routeError('paid_confirm')[lang], code: 'paid_confirm', messages: routeError('paid_confirm'), estimateUsd, quote });
@@ -233,7 +263,7 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     }
     const run = {
       runId: `${project.id}:${clock.now()}`, mode, status: 'running', stage: null, lang,
-      provider, critic, estimateUsd, usd: 0, unpricedCalls: 0,
+      provider, critic, estimateUsd, usd: 0, unpricedCalls: 0, instruction,
       startedAt: clock.now(), steps: [], abort: new AbortController(),
     };
     runs.set(project.id, run);

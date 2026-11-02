@@ -1,5 +1,5 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Clapperboard, Film, Image as ImageIcon, Loader2, Lock, MessageSquareWarning, RefreshCw, Unlock, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Clapperboard, Film, Image as ImageIcon, Loader2, Lock, MessageSquareWarning, PencilLine, RefreshCw, Unlock, Users, X } from 'lucide-react';
 import type { FactoryLanguage } from '../../lib/contentFactory/formats';
 import { formatSeconds, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import {
@@ -26,7 +26,7 @@ export function PlanProgress({ language, run, now, cancelling, onCancel, onRetry
 }) {
   const stages = progressStages(run);
   const running = run.status === 'running';
-  const title = run.status === 'failed' ? t(language, 'progress.failed') : run.status === 'cancelled' ? t(language, 'progress.cancelled') : t(language, run.mode === 'critique' ? 'progress.titleCritique' : 'progress.title');
+  const title = run.status === 'failed' ? t(language, 'progress.failed') : run.status === 'cancelled' ? t(language, 'progress.cancelled') : t(language, run.mode === 'critique' ? 'progress.titleCritique' : run.mode === 'revise' ? 'progress.titleRevise' : 'progress.title');
   return <section className={`${CARD_CLASS} p-4`} aria-live="polite" aria-busy={running || undefined}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2">
@@ -84,6 +84,8 @@ export interface PlanStepProps {
   onDismissRun: () => void;
   onCreatePlan: () => void;
   onRunCritic: () => void;
+  /** "Ne değişsin?": revises the saved plan with the user's note (resolves false when it did not start). */
+  onRevisePlan: (instruction: string) => Promise<boolean>;
   canCreate: boolean;
   createBlocker: string | null;
   /** Opens the setup step to fix the blocker (focuses the topic when it is missing). */
@@ -99,12 +101,14 @@ export interface PlanStepProps {
 /** Fork: step 2, the plan (10 §2.3–2.4): progress while it is written, then the review. */
 export function PlanStep(props: PlanStepProps) {
   const { language, state, plan, run } = props;
+  // The note outlives a failed run so "Retry" sends it again.
+  const [note, setNote] = useState('');
   const showRun = run && (run.status === 'running' || run.status === 'failed' || run.status === 'cancelled');
   return <div className="flex flex-col gap-4">
     {props.startError && <p role="alert" className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-3 py-2 text-[11.5px] text-amber-200"><AlertTriangle size={14} />{props.startError}</p>}
     {showRun && <PlanProgress language={language} run={run} now={props.now} cancelling={props.cancelling} onCancel={props.onCancel}
-      onRetry={run.mode === 'critique' ? props.onRunCritic : props.onCreatePlan} onDismiss={props.onDismissRun} />}
-    {plan && state ? <PlanReview {...props} plan={plan} state={state} busy={run?.status === 'running'} />
+      onRetry={run.mode === 'critique' ? props.onRunCritic : run.mode === 'revise' ? () => void props.onRevisePlan(note) : props.onCreatePlan} onDismiss={props.onDismissRun} />}
+    {plan && state ? <PlanReview {...props} plan={plan} state={state} busy={run?.status === 'running'} note={note} onNote={setNote} />
       : !showRun && <EmptyPlan {...props} />}
   </div>;
 }
@@ -128,7 +132,27 @@ function EmptyPlan({ language, onCreatePlan, canCreate, createBlocker, onFixBloc
 
 const SAVE_TEXT: Record<PlanSaveState, MessageKey | null> = { idle: null, saving: 'review.saving', saved: 'review.saved', error: 'review.saveError', conflict: 'review.conflict' };
 
-function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState; busy: boolean }) {
+/** Max length of the "Ne değişsin?" note (the server caps it at the same 1000). */
+export const REVISE_NOTE_MAX = 1000;
+
+function RevisePlan({ language, note, onNote, busy, onRevise }: { language: FactoryLanguage; note: string; onNote: (note: string) => void; busy: boolean; onRevise: (note: string) => Promise<boolean> }) {
+  const id = useId();
+  const empty = !note.trim();
+  return <form className="mt-3 border-t border-white/[0.06] pt-3" onSubmit={event => { event.preventDefault(); if (!busy && !empty) void onRevise(note.trim()); }}>
+    <label htmlFor={`${id}-note`} className={`${LABEL_CLASS} flex items-center gap-1`}><PencilLine size={11} aria-hidden="true" />{t(language, 'plan.revise.label')}</label>
+    <div className="flex flex-wrap items-start gap-2">
+      <textarea id={`${id}-note`} value={note} rows={2} maxLength={REVISE_NOTE_MAX} readOnly={busy} aria-describedby={`${id}-hint`}
+        placeholder={t(language, 'plan.revise.placeholder')} onChange={event => onNote(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+        className={`${FIELD_CLASS} cf-scroll min-w-[220px] flex-1 resize-y text-[12px] leading-relaxed`} />
+      <button type="submit" disabled={busy || empty}
+        className="flex h-8 items-center gap-1.5 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 text-[11.5px] text-violet-200 hover:bg-violet-500/20 disabled:opacity-50"><PencilLine size={13} />{t(language, 'plan.revise.action')}</button>
+    </div>
+    <p id={`${id}-hint`} className="mt-1 text-[10.5px] text-gray-500">{t(language, 'plan.revise.hint')}</p>
+  </form>;
+}
+
+function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState; busy: boolean; note: string; onNote: (note: string) => void }) {
   const { language, plan, state, onEdit, busy } = props;
   const [open, setOpen] = useState<string | null>(plan.scenes[0]?.id ?? null);
   // Prompts a toggle removed, so toggling back restores them (this session).
@@ -173,6 +197,7 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
         {errors.map(issue => <li key={issue.path + issue.code} className="flex items-start gap-1.5 text-amber-200"><AlertTriangle size={12} className="mt-0.5 shrink-0" />{issue[language]}</li>)}
         {state.run.warnings.map(warning => <li key={warning.code} className="flex items-start gap-1.5 text-gray-400"><AlertTriangle size={12} className="mt-0.5 shrink-0" />{warning[language]}</li>)}
       </ul>}
+      <RevisePlan language={language} note={props.note} onNote={props.onNote} busy={busy} onRevise={props.onRevisePlan} />
     </section>
 
     <CostMeter language={language} cost={cost} budgetCapUsd={props.budgetCapUsd} planPaid={props.provider === 'gemini'} />
