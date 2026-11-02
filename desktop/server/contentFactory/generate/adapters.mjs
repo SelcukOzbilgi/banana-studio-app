@@ -109,13 +109,27 @@ export function createImageAdapter({ workspace, enqueue, wake = () => {} }) {
  * @param {{ workspace: any, seedance: (req: any, res: any) => Promise<unknown>, now?: () => number }} options
  */
 export function createVideoAdapter({ workspace, seedance, now = () => Date.now() }) {
+  /**
+   * Marks the clip's usage as logged in one immediate transaction and says whether
+   * this caller won: two app builds polling the same clip never both log it.
+   */
+  const claimUsageLog = id => transaction(workspace, () => {
+    const current = workspace.get('generations', id);
+    if (!current || current.metadata?.cfUsageLogged) return false;
+    workspace.put('generations', id, { ...current, metadata: { ...current.metadata, cfUsageLogged: true } });
+    return true;
+  });
   /** Same usage row the app's video flow writes (action video_generate), once per clip; missing cost stays NULL. */
   const logClipUsage = async (row, usd) => {
+    let claimed = false;
     try {
+      claimed = claimUsageLog(row.id);
+      if (!claimed) return;
       await workspace.client(true).from('usage_logs').insert({ user_id: workspace.user.id, action: 'video_generate', model: FACTORY_VIDEO_MODEL, prompt: String(row.prompt ?? '').slice(0, 500), image_count: 0, estimated_cost: usd });
-      const current = workspace.get('generations', row.id);
-      if (current) workspace.put('generations', row.id, { ...current, metadata: { ...current.metadata, cfUsageLogged: true } });
-    } catch { /* usage logging never fails a finished clip */ }
+    } catch {
+      // Not written: the claim is released so a later poll logs it (usage logging never fails a finished clip).
+      if (claimed) { try { const current = workspace.get('generations', row.id); if (current) workspace.put('generations', row.id, { ...current, metadata: { ...current.metadata, cfUsageLogged: false } }); } catch { /* best effort */ } }
+    }
   };
   return {
     async submit(job) {
@@ -153,7 +167,8 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
     },
     async poll(job) {
       const row = workspace.get('generations', job.generationId);
-      if (!row) return { status: 'missing' };
+      // The row is saved before the route is called, so a missing row was deleted (gallery) after the Run may have been sent.
+      if (!row) return { status: 'missing', charged: null, error: 'The video was deleted in the gallery before it arrived. The Wiro run may have been charged; check Wiro usage before trying again.' };
       if (row.status === 'completed' && row.storage_path) {
         // Finished by another path (the gallery's resume): the paid clip still gets its one usage row.
         const usd = Number.isFinite(row.metadata?.generationCost?.usd) ? row.metadata.generationCost.usd : null;
@@ -174,9 +189,17 @@ export function createVideoAdapter({ workspace, seedance, now = () => Date.now()
       if (answer.status !== 200 || !state) return { status: 'running' };
       if (state.status === 'FAILED') {
         workspace.put('generations', row.id, { ...row, status: 'failed', metadata: { ...row.metadata, error: state.error } });
-        return { status: 'failed', error: state.error, charged: false };
+        // Wiro bills no failed task; a task that finished without a usable video may have been billed (unknown).
+        return { status: 'failed', error: state.error, charged: /does not bill failed tasks/i.test(String(state.error ?? '')) ? false : null };
       }
       if (state.status !== 'SUCCEEDED') return { status: 'running' };
+      // Another app build may have finished this clip while the download ran: keep its row, log at most once.
+      const latest = workspace.get('generations', row.id);
+      if (latest?.status === 'completed' && latest.storage_path) {
+        const known = Number.isFinite(latest.metadata?.generationCost?.usd) ? latest.metadata.generationCost.usd : null;
+        if (!latest.metadata?.cfUsageLogged) await logClipUsage(latest, known);
+        return { status: 'done', asset: { generationId: latest.id, storagePath: latest.storage_path, mediaType: 'video' }, actualUsd: known };
+      }
       const raw = row.metadata?.providerTaskId ?? row.task_id.split('_').at(-1);
       const storagePath = `${workspace.user.id}/wiro-video/${raw}.mp4`;
       const usd = Number.isFinite(state.actualCostUsd) && state.actualCostUsd >= 0 ? state.actualCostUsd : null;

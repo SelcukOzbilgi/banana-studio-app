@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { requireUser } from '../auth.mjs';
 import { sanitizeEnhanceTextModels } from '../../../src/lib/prompts/enhanceModel.ts';
-import { PlanError, critiquePlan, generatePlan } from './plan/engine.mjs';
+import { PlanError, critiquePlan, generatePlan, planCallSizes } from './plan/engine.mjs';
+import { episodeMoney, estimateGeminiUsd, geminiUsageUsd, overCap, recordSideCost } from './generate/sideCosts.mjs';
 import { resolveFormat } from './plan/formats/index.mjs';
 import { planStateFormat, projectFormat } from './styles/format.mjs';
 import { usesDraftStyle } from '../../../src/lib/contentFactory/project.ts';
@@ -32,7 +33,28 @@ const LANGS = new Set(['tr', 'en']);
 /** Finished runs stay readable this long so a poll after the end still sees the outcome. */
 const KEEP_FINISHED_MS = 15 * 60_000;
 const MAX_RUNNING = 2;
+/** Output allowances (answer + thinking) and the size of a written plan, for the estimate before a paid Gemini run. */
+const PLAN_OUTPUT_TOKENS = 16_000, CRITIC_OUTPUT_TOKENS = 8_000, PLAN_JSON_CHARS = 16_000, ENHANCE_OUTPUT_TOKENS = 4_000;
 
+/**
+ * What a Gemini plan run is quoted at before it starts: the draft call, and with
+ * the critic on, the critic and one revise call (a repair call is rare and not
+ * included). A critique run is one critic call on the saved plan.
+ */
+export function estimatePlanRunUsd(project, mode, { critic = true, characters = [], now = Date.now() } = {}) {
+  const state = project.planState;
+  const sizes = planCallSizes({
+    format: mode === 'critique' ? planStateFormat(state) : projectFormat(project), topic: project.topic, lang: state?.lang ?? 'tr',
+    series: { title: project.seriesTitle, episodeNumber: project.episodeNumber }, characters, plan: mode === 'critique' ? state?.plan : undefined,
+  });
+  if (!sizes) return null;
+  if (mode === 'critique') return estimateGeminiUsd({ promptChars: sizes.critic, outputTokens: CRITIC_OUTPUT_TOKENS }, now);
+  const draft = estimateGeminiUsd({ promptChars: sizes.draft, outputTokens: PLAN_OUTPUT_TOKENS }, now);
+  if (!critic) return draft;
+  const review = estimateGeminiUsd({ promptChars: sizes.critic + PLAN_JSON_CHARS, outputTokens: CRITIC_OUTPUT_TOKENS }, now);
+  const revise = estimateGeminiUsd({ promptChars: sizes.draft + PLAN_JSON_CHARS * 2, outputTokens: PLAN_OUTPUT_TOKENS }, now);
+  return Math.round((draft + review + revise) * 100) / 100;
+}
 const ROUTE_MESSAGES = {
   not_found: { tr: 'Taslak bulunamadı. Önce kaydet.', en: 'Draft not found. Save it first.' },
   running: { tr: 'Bu bölüm için plan zaten yazılıyor.', en: 'A plan is already being written for this episode.' },
@@ -41,6 +63,8 @@ const ROUTE_MESSAGES = {
   conflict: { tr: 'Plan bu sırada değişti; eleştiri kaydedilmedi. Yeniden çalıştır.', en: 'The plan changed meanwhile; the critique was not saved. Run it again.' },
   plan_conflict: { tr: 'Plan bu sırada başka yerde düzenlendi; yeni plan üzerine yazılmadı. Yeniden oluştur.', en: 'The plan was edited elsewhere meanwhile; the new plan was not written over it. Generate it again.' },
   deleted: { tr: 'Bölüm silindi; plan durduruldu.', en: 'The episode was deleted; the plan was stopped.' },
+  paid_confirm: { tr: 'Gemini ücretli; önce tahmini tutarı onayla.', en: 'Gemini is paid; confirm the estimate first.' },
+  over_budget: { tr: 'Bu Gemini çağrısı bölümün bütçe tavanını aşar; tavanı yükselt ya da ücretsiz Claude\'u seç.', en: 'This Gemini call would exceed the episode budget cap; raise the cap or pick the free Claude.' },
   invalid_id: { tr: 'Geçersiz bölüm kimliği.', en: 'Invalid project id.' },
   unknown_format: { tr: 'Bilinmeyen format.', en: 'Unknown format.' },
   unexpected: { tr: 'Plan kaydedilemedi.', en: 'The plan could not be saved.' },
@@ -94,12 +118,12 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
   };
 
   // Subscription calls cost nothing per request (0, like claudeText.mjs);
-  // Gemini's price depends on tokens the shared estimator lives client-side, so it stays unknown (null).
-  const logUsage = async (user, provider, prompt) => {
+  // Gemini is logged at its token price (sideCosts.mjs), or NULL when the price is unknown.
+  const logUsage = async (user, provider, prompt, costUsd = null) => {
     try {
       await workspace.client(true).from('usage_logs').insert({
         user_id: user.id, action: 'enhance', model: MODEL_BY_PROVIDER[provider], prompt: prompt.slice(0, 500), image_count: 0,
-        estimated_cost: provider === 'claude' ? 0 : null,
+        estimated_cost: provider === 'claude' ? 0 : Number.isFinite(costUsd) ? costUsd : null,
       });
     } catch { /* usage logging never fails a finished run */ }
   };
@@ -115,8 +139,13 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
   const tracked = (run, deps) => Object.fromEntries(Object.entries(deps).map(([key, fn]) => [key, async request => {
     const entry = { step: request.step, provider: key === 'runClaude' ? 'claude' : 'gemini', status: 'running', startedAt: clock.now() };
     run.stage = request.step; run.steps.push(entry);
-    try { const output = await fn(request); entry.status = 'ok'; return output; }
-    catch (error) { entry.status = run.abort.signal.aborted ? 'cancelled' : 'failed'; throw error; }
+    try {
+      const output = await fn(request); entry.status = 'ok';
+      // Gemini calls are priced from their usage; one without usage counts at the run's estimate.
+      if (entry.provider === 'gemini') { const usd = geminiUsageUsd(output?.usage, clock.now()); if (usd == null) run.unpricedCalls += 1; else run.usd += usd; }
+      return output;
+    }
+    catch (error) { entry.status = run.abort.signal.aborted ? 'cancelled' : 'failed'; if (entry.provider === 'gemini') run.unpricedCalls += 1; throw error; }
     finally { entry.durationMs = clock.now() - entry.startedAt; }
   }]));
 
@@ -158,7 +187,15 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     } finally {
       run.finishedAt = clock.now(); run.stage = null;
       log(`[content-factory] ${run.mode} status=${run.status} provider=${run.provider} calls=${run.steps.length} ms=${run.finishedAt - run.startedAt}`);
-      if (run.steps.length) await logUsage(user, run.provider, `Content Factory · ${run.mode === 'critique' ? 'critic' : 'plan'}: ${project.topic}`);
+      const label = `Content Factory · ${run.mode === 'critique' ? 'critic' : 'plan'}: ${project.topic}`;
+      if (run.steps.length && run.provider === 'gemini') {
+        // A call that may have been billed without a known price counts at the estimate (once per run, approximate).
+        const known = Math.round(run.usd * 1e6) / 1e6;
+        const usd = run.unpricedCalls ? null : known;
+        const fallback = Math.round((known + (run.estimateUsd ?? 0)) * 1e6) / 1e6;
+        await logUsage(user, 'gemini', label, usd ?? fallback);
+        recordSideCost(workspace, project.id, { kind: run.mode === 'critique' ? 'gemini_critique' : 'gemini_plan', usd, estimateUsd: fallback, label, at: clock.now() });
+      } else if (run.steps.length) await logUsage(user, run.provider, label);
     }
   }
 
@@ -183,9 +220,20 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     if (mode === 'critique' && !project.planState?.plan) return reject(409, 'no_plan');
     if (runs.get(project.id)?.status === 'running') return reject(409, 'running');
     if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNNING) return reject(429, 'busy');
+    const provider = factoryProvider(workspace);
+    const critic = mode === 'critique' ? true : project.planner?.critic !== false;
+    let estimateUsd = null;
+    if (provider === 'gemini') {
+      // Paid: quoted from the prompt sizes, confirmed by the user, and inside the episode cap with what it already committed.
+      estimateUsd = estimatePlanRunUsd(project, mode, { critic, characters: mode === 'plan' ? seriesCharacters(workspace, project) : [], now: clock.now() });
+      const money = episodeMoney(workspace, { projectId: project.id });
+      const quote = { estimateUsd, budgetCapUsd: money.capUsd, committedUsd: money.committedUsd, overBudget: estimateUsd != null && overCap(money, estimateUsd) };
+      if (!Number.isFinite(req.body?.confirmUsd) || estimateUsd == null || Math.abs(req.body.confirmUsd - estimateUsd) > 1e-9) return res.status(402).json({ error: routeError('paid_confirm')[lang], code: 'paid_confirm', messages: routeError('paid_confirm'), estimateUsd, quote });
+      if (quote.overBudget) return res.status(402).json({ error: routeError('over_budget')[lang], code: 'over_budget', messages: routeError('over_budget'), estimateUsd, quote });
+    }
     const run = {
       runId: `${project.id}:${clock.now()}`, mode, status: 'running', stage: null, lang,
-      provider: factoryProvider(workspace), critic: mode === 'critique' ? true : project.planner?.critic !== false,
+      provider, critic, estimateUsd, usd: 0, unpricedCalls: 0,
       startedAt: clock.now(), steps: [], abort: new AbortController(),
     };
     runs.set(project.id, run);
@@ -214,20 +262,39 @@ export function createContentFactoryRoutes({ workspace, claudeLocator, geminiHan
     let project = null;
     if (req.body?.projectId != null) { try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json(rejectBody('invalid_id', req)); } }
     const provider = factoryProvider(workspace);
+    let estimateUsd = null;
+    if (provider === 'gemini' && project) {
+      // Small but paid: it must fit the episode cap with what the episode already committed, and it is counted there.
+      estimateUsd = estimateGeminiUsd({ promptChars: String(req.body?.topic ?? '').length + 6000, outputTokens: ENHANCE_OUTPUT_TOKENS }, clock.now());
+      const money = episodeMoney(workspace, { projectId: project.id });
+      if (overCap(money, estimateUsd)) return res.status(402).json({ error: routeError('over_budget')[lang], code: 'over_budget', messages: routeError('over_budget'), estimateUsd });
+    }
     // A closed request (the panel cancelled or closed) stops the CLI.
     const abort = new AbortController();
     const close = () => { if (!res.writableEnded) abort.abort(); };
     res.on?.('close', close);
+    let sent = false;
     try {
       const result = await enhanceTopic({
         // A draft with its own style is enhanced against that style, not the preset.
         topic: req.body?.topic, format: project && usesDraftStyle(project) ? projectFormat(project) : formatId ? resolveFormat(formatId) : null, provider, lang,
         characters: project ? seriesCharacters(workspace, project) : [], signal: abort.signal,
-      }, buildRunners(req));
-      await logUsage(user, provider, `Content Factory · topic: ${result.originalTopic}`);
+      }, ((deps) => Object.fromEntries(Object.entries(deps).map(([key, fn]) => [key, request => { sent = true; return fn(request); }])))(buildRunners(req)));
+      const label = `Content Factory · topic: ${result.originalTopic}`;
+      if (provider === 'gemini') {
+        const usd = geminiUsageUsd(result.usage, clock.now());
+        await logUsage(user, provider, label, usd);
+        if (project) recordSideCost(workspace, project.id, { kind: 'gemini_enhance', usd, estimateUsd, label, at: clock.now() });
+      } else await logUsage(user, provider, label);
       log(`[content-factory] enhance status=done provider=${provider}`);
       return res.status(200).json({ result });
     } catch (error) {
+      // Sent and then stopped or failed: Gemini may bill what it processed, so the usage row is written anyway (price unknown).
+      if (provider === 'gemini' && sent) {
+        const label = `Content Factory · topic (${error.code === 'aborted' ? 'stopped' : 'failed'}): ${String(req.body?.topic ?? '').slice(0, 200)}`;
+        await logUsage(user, provider, label, null);
+        if (project && estimateUsd != null && error.code === 'aborted') recordSideCost(workspace, project.id, { kind: 'gemini_enhance', usd: null, estimateUsd, label, at: clock.now() });
+      }
       const body = planErrorBody(error);
       const status = error.code === 'aborted' ? 499 : ['empty_topic', 'topic_too_long'].includes(error.code) ? 400 : error.code === 'provider_unavailable' ? 503 : 502;
       log(`[content-factory] enhance status=${status} provider=${provider}`);

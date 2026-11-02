@@ -164,7 +164,7 @@ function PlanReview(props: PlanStepProps & { plan: EpisodePlan; state: PlanState
         </div>
         <div className="flex flex-col items-end gap-2">
           <Switch checked={props.critic} onChange={props.onCritic} label={t(language, 'review.criticToggle')} description={t(language, 'review.criticToggleHint')} />
-          <button type="button" onClick={() => { if (window.confirm(t(language, 'plan.regenerateConfirm'))) props.onCreatePlan(); }} disabled={busy || !props.canCreate} title={props.createBlocker ?? undefined}
+          <button type="button" onClick={() => props.onCreatePlan()} disabled={busy || !props.canCreate} title={props.createBlocker ?? undefined}
             className="flex h-8 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[11.5px] text-gray-300 hover:bg-white/[0.05] disabled:opacity-50"><RefreshCw size={13} />{t(language, 'plan.regenerate')}</button>
           {!busy && <BlockerHint text={props.createBlocker} onFix={props.onFixBlocker} />}
         </div>

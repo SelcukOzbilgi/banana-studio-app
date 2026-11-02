@@ -7,12 +7,12 @@ import type { DraftFields, DraftPatch, FactoryProject, FactoryStepId, ProjectSum
 import type { FactoryLanguage } from '../lib/contentFactory/formats';
 import { DEFAULT_FACTORY_LANGUAGE, isFactoryLanguage } from '../lib/contentFactory/i18n';
 
-export type FactoryErrorCode = 'CF_CONFLICT' | 'CF_NOT_FOUND' | 'CF_INVALID' | 'CF_LIMIT' | 'generic';
+export type FactoryErrorCode = 'CF_CONFLICT' | 'CF_NOT_FOUND' | 'CF_INVALID' | 'CF_LIMIT' | 'CF_BUSY' | 'generic';
 export class ContentFactoryError extends Error {
   code: FactoryErrorCode;
   constructor(code: FactoryErrorCode, message: string) { super(message); this.name = 'ContentFactoryError'; this.code = code; }
 }
-const KNOWN_CODES = new Set<FactoryErrorCode>(['CF_CONFLICT', 'CF_NOT_FOUND', 'CF_INVALID', 'CF_LIMIT']);
+const KNOWN_CODES = new Set<FactoryErrorCode>(['CF_CONFLICT', 'CF_NOT_FOUND', 'CF_INVALID', 'CF_LIMIT', 'CF_BUSY']);
 export const factoryErrorCode = (error: unknown): FactoryErrorCode => error instanceof ContentFactoryError ? error.code : 'generic';
 
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {

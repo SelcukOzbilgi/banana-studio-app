@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { PROJECT_SCHEMA_VERSION } from '../../../../src/lib/contentFactory/project.ts';
 import { wiroFixedPrice } from '../../../../src/lib/contentFactory/planReview.ts';
-import { normalizeProduction, selectedAttempt } from './model.mjs';
+import { isCurrent, normalizeProduction, selectedAttempt } from './model.mjs';
 
 export const PROJECTS = 'content_factory_projects';
 /** Wiro image model the factory uses for character sheets and scene stills (app model id, served by Wiro). */
@@ -95,6 +95,7 @@ export function selectedStillFiles(workspace, project) {
   const out = {};
   for (const item of Object.values(production.items)) {
     if (item?.kind !== 'still') continue;
+    if (!isCurrent(selectedAttempt(item), project?.planState?.generation ?? null)) continue;
     const asset = selectedAttempt(item)?.asset;
     if (!asset?.storagePath) continue;
     try {

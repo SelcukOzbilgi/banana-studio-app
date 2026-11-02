@@ -4,9 +4,10 @@ import type { DraftPatch } from '../../lib/contentFactory/project';
 import { topicWithHook, type EpisodePlan, type PlanRunView, type PlanState, type TopicEnhanceResult, type UnitPrices } from '../../lib/contentFactory/planReview';
 import { t } from '../../lib/contentFactory/i18n';
 import { factoryErrorCode, getFactoryUiState, setFactoryPlanning, type FactoryErrorCode } from '../../services/contentFactoryService';
+import { formatUsd } from '../../lib/contentFactory/i18n';
 import { useEnhanceModelState } from '../../services/enhanceModelService';
 import {
-  cancelFactoryPlan, enhanceFactoryTopic, getFactoryPlanRun, loadFactoryUnitPrices, requestErrorText, saveFactoryPlan, startFactoryPlan,
+  FactoryRequestError, cancelFactoryPlan, enhanceFactoryTopic, getFactoryPlanRun, loadFactoryUnitPrices, requestErrorText, saveFactoryPlan, startFactoryPlan,
 } from '../../services/contentFactoryPlanService';
 
 const POLL_MS = 1200;
@@ -60,7 +61,16 @@ export function usePlanRun(projectId: string | null, language: FactoryLanguage, 
   const start = useCallback(async (id: string, mode: 'plan' | 'critique' = 'plan'): Promise<boolean> => {
     setStartError(null);
     try { setRun(await startFactoryPlan(id, language, mode)); return true; }
-    catch (error) { setStartError(requestErrorText(error, language, t(language, 'plan.startError'))); return false; }
+    catch (error) {
+      // A paid (Gemini) run: the server quoted it; it starts only after the user approves that amount.
+      const estimate = error instanceof FactoryRequestError && error.code === 'paid_confirm' ? Number(error.data?.estimateUsd) : NaN;
+      if (Number.isFinite(estimate)) {
+        if (!window.confirm(t(language, 'plan.paidConfirm', { cost: formatUsd(language, estimate) }))) return false;
+        try { setRun(await startFactoryPlan(id, language, mode, estimate)); return true; }
+        catch (again) { setStartError(requestErrorText(again, language, t(language, 'plan.startError'))); return false; }
+      }
+      setStartError(requestErrorText(error, language, t(language, 'plan.startError'))); return false;
+    }
   }, [language]);
 
   const cancel = useCallback(async () => {
@@ -87,6 +97,35 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
   const base = useRef<{ projectId: string | null; revision: number; plan: EpisodePlan } | null>(stored ? { projectId, revision: stored.planRevision, plan: stored.plan } : null);
   const saved = useRef(onSaved); saved.current = onSaved;
   const latest = useRef(plan); latest.current = plan;
+  const idRef = useRef(projectId); idRef.current = projectId;
+  const timer = useRef(0);
+  const inflight = useRef<Promise<boolean> | null>(null);
+
+  /** Sends the local edit of `id` now (after any save already running). Resolves false when it could not be saved. */
+  const saveNow = useCallback(async (id: string | null): Promise<boolean> => {
+    while (inflight.current) await inflight.current;
+    const sending = latest.current, from = base.current;
+    if (!id || !sending || !from || from.projectId !== id || sending === from.plan) return true;
+    const job = (async () => {
+      setSaveState('saving');
+      try {
+        const next = await saveFactoryPlan(id, sending, from.revision);
+        // Keep later local edits; the stored copy only becomes the new base.
+        if (base.current?.projectId !== id) return true;
+        base.current = { projectId: id, revision: next.planRevision, plan: latest.current === sending ? next.plan : sending };
+        if (latest.current === sending) setPlan(next.plan);
+        setSaveState('saved'); setError(null);
+        saved.current(next);
+        return true;
+      } catch (reason) {
+        const code = factoryErrorCode(reason);
+        setError(code); setSaveState(code === 'CF_CONFLICT' ? 'conflict' : 'error');
+        return false;
+      }
+    })();
+    inflight.current = job;
+    try { return await job; } finally { if (inflight.current === job) inflight.current = null; }
+  }, []);
 
   // A new stored plan (generation, critique, reload) replaces the local copy unless it is our own save.
   useEffect(() => {
@@ -99,26 +138,25 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
   const dirty = !!plan && !!base.current && plan !== base.current.plan;
   // A failed save waits for the next edit (edit() resets the state) instead of retrying in a loop.
   useEffect(() => {
-    if (!dirty || !projectId || saveState === 'conflict' || saveState === 'error') return;
-    const timer = window.setTimeout(async () => {
-      const sending = latest.current, from = base.current;
-      if (!sending || !from) return;
-      setSaveState('saving');
-      try {
-        const next = await saveFactoryPlan(projectId, sending, from.revision);
-        // Keep later local edits; the stored copy only becomes the new base.
-        if (base.current?.projectId !== projectId) return;
-        base.current = { projectId, revision: next.planRevision, plan: latest.current === sending ? next.plan : sending };
-        if (latest.current === sending) setPlan(next.plan);
-        setSaveState('saved'); setError(null);
-        saved.current(next);
-      } catch (reason) {
-        const code = factoryErrorCode(reason);
-        setError(code); setSaveState(code === 'CF_CONFLICT' ? 'conflict' : 'error');
-      }
-    }, PLAN_AUTOSAVE_MS);
-    return () => window.clearTimeout(timer);
-  }, [plan, dirty, projectId, saveState]);
+    if (!dirty || !projectId || saveState === 'conflict' || saveState === 'error' || saveState === 'saving') return;
+    timer.current = window.setTimeout(() => { timer.current = 0; void saveNow(projectId); }, PLAN_AUTOSAVE_MS);
+    return () => { window.clearTimeout(timer.current); timer.current = 0; };
+  }, [plan, dirty, projectId, saveState, saveNow]);
+  // Closing the panel or switching episodes inside the pause still saves the edit (it was made on this episode).
+  useEffect(() => {
+    const id = projectId;
+    return () => { if (latest.current && base.current?.projectId === id && latest.current !== base.current.plan) void saveNow(id); };
+  }, [projectId, saveNow]);
+
+  /**
+   * Saves a pending edit right away. A plan run or critique must start from the
+   * saved plan, or the delayed save would change the revision under it.
+   * Resolves false when the edit could not be saved (error or conflict).
+   */
+  const flush = useCallback(async (): Promise<boolean> => {
+    window.clearTimeout(timer.current); timer.current = 0;
+    return saveNow(idRef.current);
+  }, [saveNow]);
 
   const edit = useCallback((change: (plan: EpisodePlan) => EpisodePlan) => {
     if (lockedRef.current) return;
@@ -131,7 +169,7 @@ export function usePlanEditor(projectId: string | null, stored: PlanState | null
     setPlan(state.plan); setSaveState('idle'); setError(null);
   }, [projectId]);
 
-  return { plan, edit, saveState, error, adopt, dirty };
+  return { plan, edit, saveState, error, adopt, dirty, flush, locked };
 }
 
 type EnhanceStatus = 'idle' | 'running' | 'done' | 'error';

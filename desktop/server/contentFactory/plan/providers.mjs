@@ -74,7 +74,7 @@ function captureResponse() {
  */
 export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL }) {
   if (typeof handler !== 'function') throw new TypeError('createGeminiRunner needs the gemini-generate handler.');
-  return async function runGemini({ system, user, schema, effort, signal, images = [] }) {
+  return async function runGemini({ system, user, schema, effort, signal, images = [], maxOutputTokens }) {
     if (signal?.aborted) throw abortedError();
     const { res, done, close } = captureResponse();
     const headers = { 'content-type': 'application/json' };
@@ -85,7 +85,9 @@ export function createGeminiRunner({ handler, request, model = PLAN_GEMINI_MODEL
       body: {
         model,
         contents: [{ role: 'user', parts: [{ text: user }, ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: image.data } }))] }],
-        config: { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: schema, thinkingConfig: { thinkingLevel: THINKING[effort] ?? 'MEDIUM' } },
+        config: { systemInstruction: system, responseMimeType: 'application/json', responseJsonSchema: schema, thinkingConfig: { thinkingLevel: THINKING[effort] ?? 'MEDIUM' },
+          // A capped call (answer + thinking) keeps the estimate shown before it an upper bound.
+          ...(Number.isSafeInteger(maxOutputTokens) && maxOutputTokens > 0 ? { maxOutputTokens } : {}) },
       },
     };
     const started = Date.now();

@@ -95,17 +95,43 @@ test('plan: start → poll → plan, critique and usage are stored on the projec
 
 test('plan: critic off on the project means one call; Gemini slot runs Gemini', async () => {
   ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
-  const api = setup();
+  const at = Date.UTC(2026, 9, 31);
+  const api = setup({ clock: { now: () => at } });
   assert.equal(factoryProvider(store), 'gemini');
   const project = newProject({ planner: { strategy: 'single', critic: false } });
-  await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  // Paid: the first request only quotes; nothing runs until that exact estimate comes back confirmed.
+  const quoted = await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  assert.equal(quoted.statusCode, 402);
+  assert.equal(quoted.body.code, 'paid_confirm');
+  assert.ok(quoted.body.estimateUsd >= 0.01);
+  assert.equal(api.gemini.calls.length, 0);
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: project.id, confirmUsd: quoted.body.estimateUsd + 0.01 })).statusCode, 402, 'another amount is not a confirmation');
+  assert.equal((await call(api['content-factory-plan'], 'POST', { projectId: project.id, confirmUsd: quoted.body.estimateUsd })).statusCode, 202);
   await api.settled(project.id);
   assert.equal(api.claude.calls.length, 0);
   assert.deepEqual(api.gemini.calls.map(c => c.step), ['plan']);
   const saved = ok('get_content_factory_project', { p_id: project.id });
   assert.equal(saved.planState.critique, null);
   assert.equal(usageRows()[0].model, 'gemini-3.8-flash');
-  assert.equal(usageRows()[0].estimated_cost, null, 'Gemini cost is unknown here, never a made-up number');
+  // 10 input + 20 output tokens at the intro price.
+  const usd = (10 * 0.75 + 20 * 3.75) / 1e6;
+  assert.equal(Number(usageRows()[0].estimated_cost), Math.round(usd * 1e6) / 1e6, 'priced from the token usage');
+  assert.deepEqual(saved.production.sideCosts.map(e => [e.kind, e.usd, e.approx]), [['gemini_plan', Math.round(usd * 1e4) / 1e4, false]], 'counted as spent money of the episode');
+});
+
+test('plan: a Gemini run that does not fit the episode cap is refused before any call', async () => {
+  ok('save_enhance_text_model', { p_slot: 'contentFactory', p_model: 'gemini-3.8-flash' });
+  const api = setup({ clock: { now: () => Date.UTC(2026, 9, 31) } });
+  const project = newProject({ budgetCapUsd: 0.5 });
+  const record = store.get('content_factory_projects', project.id);
+  // Earlier paid calls already used the cap (a reel lookup counts like production).
+  store.put('content_factory_projects', project.id, { ...record, production: { version: 1, revision: 1, items: {}, approvals: [], folder: null, sideCosts: [{ kind: 'apify_reel', usd: 0.5, approx: false, at: 1, label: 'x' }] } });
+  const quoted = await call(api['content-factory-plan'], 'POST', { projectId: project.id });
+  assert.equal(quoted.body.quote.overBudget, true);
+  const refused = await call(api['content-factory-plan'], 'POST', { projectId: project.id, confirmUsd: quoted.body.estimateUsd });
+  assert.equal(refused.statusCode, 402);
+  assert.equal(refused.body.code, 'over_budget');
+  assert.equal(api.gemini.calls.length, 0);
 });
 
 test('plan: refuses unknown and duplicate runs; GET with a bad id is 400', async () => {

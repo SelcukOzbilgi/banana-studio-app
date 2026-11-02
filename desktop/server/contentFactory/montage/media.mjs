@@ -14,7 +14,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeProduction, selectedAttempt } from '../generate/model.mjs';
+import { isCurrent, normalizeProduction, selectedAttempt } from '../generate/model.mjs';
 import { gradientPng, placeholderColors, PLACEHOLDER_SIZE } from '../previewDraft.mjs';
 
 const STILL = /\.(png|jpe?g|webp)$/i;
@@ -30,6 +30,8 @@ export function selectedSceneMedia(workspace, project) {
   const out = {};
   for (const item of Object.values(production.items)) {
     if (item?.kind !== 'still' && item?.kind !== 'video') continue;
+    // A result made for an older plan is not this plan's media (the scene id may mean another scene now).
+    if (!isCurrent(selectedAttempt(item), project?.planState?.generation ?? null)) continue;
     const storagePath = selectedAttempt(item)?.asset?.storagePath;
     if (!storagePath) continue;
     let file;

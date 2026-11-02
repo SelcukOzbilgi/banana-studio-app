@@ -64,6 +64,8 @@ export function useFactoryDraft() {
     try {
       const updated = await updateFactoryProject(current.id, patch, current.revision);
       setFields(now => rebaseDraft(draft, pickDraftFields(updated), now));
+      // The save loop may run again before React re-renders: it must diff against (and send the revision of) this record.
+      projectRef.current = updated;
       setProject(updated); setSaveState('saved'); void refreshFactoryProjects();
       return true;
     } catch (reason) {

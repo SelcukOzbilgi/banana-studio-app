@@ -1,27 +1,32 @@
 // Fork: Content Factory style endpoints (setup step style modes).
 //   GET  /api/content-factory-style-status    what the style modes can use: provider, ffmpeg, Apify token
-//   POST /api/content-factory-style-suggest   topic → 3 styles ({ topic, lang, confirmPaid? })
-//   POST /api/content-factory-style-reel      own video file(s) → 1 style ({ mediaUrls, lang, confirmPaid? })
+//   POST /api/content-factory-style-suggest   topic → 3 styles ({ topic, lang, projectId?, budgetCapUsd?, quoteOnly?, confirmUsd? })
+//   POST /api/content-factory-style-reel      own video file(s) → 1 style ({ mediaUrls, lang, projectId?, budgetCapUsd?, quoteOnly?, confirmUsd? })
 //   POST /api/content-factory-style-reel-url  reel link → metadata → 1 style; without `approvedCostUsd`
 //                                             it only answers with the quote (nothing is sent to Apify)
 // Every AI or Apify call starts from one button press in the panel. Claude
-// (subscription CLI) is free; a Gemini call needs `confirmPaid: true` (the
-// panel shows the paid label and the estimate first); Apify needs the approved
-// amount to equal the quote and to fit the episode's budget cap.
+// (subscription CLI) is free. A Gemini call is quoted first (`quoteOnly`: an
+// estimate from the prompt size, the frames and the capped output at the model
+// price, checked against the episode cap together with what the episode already
+// committed) and runs only with `confirmUsd` equal to that estimate. Apify needs
+// the approved amount to equal the quote and to fit the episode's budget cap.
+// Every paid call is recorded on the episode (generate/sideCosts.mjs).
 import fs from 'node:fs';
 import { requireUser } from '../../auth.mjs';
 import { PlanError } from '../plan/errors.mjs';
-import { readProject } from '../planStore.mjs';
-import { suggestStyles, styleFromEvidence } from './ai.mjs';
-import { analyseReels, MAX_REEL_FILES, ReelError } from './reelFile.mjs';
+import { STYLE_OUTPUT_TOKENS, extractPromptChars, suggestPromptChars, suggestStyles, styleFromEvidence } from './ai.mjs';
+import { analyseReels, MAX_FRAMES, MAX_REEL_FILES, ReelError } from './reelFile.mjs';
 import { REEL_ACTORS, normalizeReelItem, parseReelUrl, reelQuote, styleFromReelMetadata } from './reelUrl.mjs';
 import { listStyles } from './store.mjs';
 import { locateTool } from '../hyperframes/tools.mjs';
-import { budgetView, normalizeProduction } from '../generate/model.mjs';
-import { getBudgetCapUsd } from '../../../../src/lib/contentFactory/budget.ts';
+import { episodeMoney, estimateGeminiUsd, geminiUsageUsd, overCap, recordSideCost } from '../generate/sideCosts.mjs';
 
-/** Rough Gemini price of one style call (a few thousand tokens, frames included), shown before a paid run. */
-export const GEMINI_STYLE_ESTIMATE_USD = 0.01;
+/** Gemini estimate of a style suggestion for `topic` (prompt + capped output at the model price). */
+export const suggestEstimateUsd = (topic, savedStyles = [], lang = 'tr', now = Date.now()) =>
+  estimateGeminiUsd({ promptChars: suggestPromptChars({ topic, lang, savedStyles }), outputTokens: STYLE_OUTPUT_TOKENS }, now);
+/** Gemini estimate of a reel-file extraction: the prompt with room for the measurements and the most frames it sends. */
+export const reelFileEstimateUsd = (lang = 'tr', now = Date.now()) =>
+  estimateGeminiUsd({ promptChars: extractPromptChars({ lang }), images: MAX_FRAMES, outputTokens: STYLE_OUTPUT_TOKENS }, now);
 const REEL_UPLOAD_PREFIX = /(^|\/)cf_reel_[A-Za-z0-9_.-]+$/;
 
 const MESSAGES = {
@@ -31,6 +36,7 @@ const MESSAGES = {
   apify_missing: { tr: 'Apify anahtarı yok. Provider keys\'ten "YouTube · Apify" anahtarını ekle.', en: 'No Apify token. Add "YouTube · Apify" in Provider keys.' },
   approval_mismatch: { tr: 'Onaylanan tutar güncel teklifle aynı değil; teklifi yeniden al.', en: 'The approved amount does not match the current quote; get the quote again.' },
   over_budget: { tr: 'Bu çağrı bölümün bütçe tavanını aşar; tavanı yükselt ya da kaldır.', en: 'This call would exceed the episode budget cap; raise or remove the cap.' },
+  project_missing: { tr: 'Bölüm bulunamadı; bütçe tavanı okunamadı.', en: 'Episode not found; its budget cap could not be read.' },
   not_found: { tr: 'Reel bilgisi alınamadı (gizli, silinmiş ya da desteklenmeyen gönderi).', en: 'No reel metadata came back (private, deleted or unsupported post).' },
   apify_failed: { tr: 'Apify isteği başarısız oldu.', en: 'The Apify request failed.' },
   invalid_id: { tr: 'Geçersiz bölüm kimliği.', en: 'Invalid project id.' },
@@ -69,11 +75,38 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     log(`[content-factory] ${what} status=${status}`);
     return res.status(status).json({ error: messages[lang], code: error?.code ?? 'unexpected', messages });
   };
-  /** Gemini is billed per token: refuse unless the panel showed the estimate and the user confirmed it. */
-  const paidGate = (req, res, provider, lang) => {
-    if (provider !== 'gemini' || req.body?.confirmPaid === true) return true;
-    res.status(402).json(body('paid_confirm', lang, { estimateUsd: GEMINI_STYLE_ESTIMATE_USD }));
-    return false;
+  /** The episode's cap and committed money for a side call; null after answering an error. */
+  const moneyOf = (req, res, lang) => {
+    let money;
+    try { money = episodeMoney(workspace, { projectId: req.body?.projectId ?? null, draftCapUsd: req.body?.budgetCapUsd }); }
+    catch { res.status(400).json(body('invalid_id', lang)); return null; }
+    // A named episode that does not exist has no cap to check against: refuse instead of running uncapped.
+    if (!money.found) { res.status(404).json(body('project_missing', lang)); return null; }
+    return money;
+  };
+  /**
+   * Gemini is billed per token. `quoteOnly` answers the estimate and the cap check;
+   * the call itself needs `confirmUsd` equal to that estimate and must fit the cap
+   * (committed episode money + this estimate). Returns { estimateUsd, money } to go on, or null after answering.
+   */
+  const paidGate = (req, res, provider, lang, estimateUsd) => {
+    if (provider !== 'gemini') {
+      if (req.body?.quoteOnly === true) { res.status(200).json({ quote: { provider, estimateUsd: 0, paid: false, overBudget: false } }); return null; }
+      return { estimateUsd: 0, money: null };
+    }
+    const money = moneyOf(req, res, lang);
+    if (!money) return null;
+    const quote = { provider, paid: true, estimateUsd, budgetCapUsd: money.capUsd, committedUsd: money.committedUsd, overBudget: overCap(money, estimateUsd) };
+    if (req.body?.quoteOnly === true) { res.status(200).json({ quote }); return null; }
+    if (!Number.isFinite(req.body?.confirmUsd) || Math.abs(req.body.confirmUsd - estimateUsd) > 1e-9) { res.status(402).json(body('paid_confirm', lang, { estimateUsd, quote })); return null; }
+    if (quote.overBudget) { res.status(402).json(body('over_budget', lang, { quote })); return null; }
+    return { estimateUsd, money };
+  };
+  /** A paid Gemini style call that ran (or may have): usage row at its token price, and the episode's spend. */
+  const chargeGemini = async (req, user, gate, usage, prompt) => {
+    const usd = geminiUsageUsd(usage);
+    await logUsage(user, 'gemini', prompt, usd ?? gate.estimateUsd);
+    if (gate.money?.project) recordSideCost(workspace, gate.money.project.id, { kind: 'gemini_style', usd, estimateUsd: gate.estimateUsd, label: prompt });
   };
 
   async function status(req, res) {
@@ -83,7 +116,8 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     const provider = factoryProvider(workspace);
     const ffmpeg = locate('ffmpeg'), ffprobe = locate('ffprobe');
     return res.status(200).json({
-      provider, providerPaid: provider === 'gemini', geminiEstimateUsd: GEMINI_STYLE_ESTIMATE_USD,
+      // The badge's "≈" amount: a suggestion for a short topic (each call is quoted exactly before it runs).
+      provider, providerPaid: provider === 'gemini', geminiEstimateUsd: suggestEstimateUsd('', listStyles(workspace)),
       ffmpeg: { present: !!(ffmpeg.present && ffprobe.present) },
       apify: { configured: !!apifyToken() }, maxReelFiles: MAX_REEL_FILES,
     });
@@ -96,16 +130,20 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     if (!user) return;
     const lang = language(workspace, req.body?.lang);
     const provider = factoryProvider(workspace);
-    if (!paidGate(req, res, provider, lang)) return;
+    const savedStyles = listStyles(workspace);
+    const gate = paidGate(req, res, provider, lang, suggestEstimateUsd(typeof req.body?.topic === 'string' ? req.body.topic : '', savedStyles, lang));
+    if (!gate) return;
     const call = closable(res);
+    const label = `Content Factory · style suggest: ${String(req.body?.topic ?? '').slice(0, 200)}`;
     try {
-      const result = await suggestStyles({ topic: req.body?.topic, provider, lang, savedStyles: listStyles(workspace), signal: call.signal }, buildRunners(req));
-      await logUsage(user, provider, `Content Factory · style suggest: ${String(req.body?.topic ?? '').slice(0, 200)}`);
+      const result = await suggestStyles({ topic: req.body?.topic, provider, lang, savedStyles, signal: call.signal }, buildRunners(req));
+      if (provider === 'gemini') await chargeGemini(req, user, gate, result.usage, label);
+      else await logUsage(user, provider, label);
       log(`[content-factory] style-suggest status=done provider=${provider} count=${result.styles.length}`);
       return res.status(200).json({ result });
     } catch (error) {
-      // Stopped mid-call: Gemini still bills what it processed, so the usage row is written anyway.
-      if (provider === 'gemini' && call.signal.aborted) await logUsage(user, provider, `Content Factory · style suggest (stopped): ${String(req.body?.topic ?? '').slice(0, 200)}`).catch(() => undefined);
+      // Sent and then stopped or failed after the answer: Gemini still bills what it processed (counted at the estimate).
+      if (provider === 'gemini' && (call.signal.aborted || error?.code === 'bad_style')) await chargeGemini(req, user, gate, null, `${label} (${call.signal.aborted ? 'stopped' : 'unusable answer'})`).catch(() => undefined);
       return failAi(res, error, lang, 'style-suggest');
     }
     finally { call.done(); }
@@ -133,22 +171,27 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     const user = await requireUser(req, res);
     if (!user) return;
     const lang = language(workspace, req.body?.lang);
+    const provider = factoryProvider(workspace);
+    // The quote needs no files: the estimate covers the most frames a call sends.
+    if (req.body?.quoteOnly === true) { paidGate(req, res, provider, lang, reelFileEstimateUsd(lang)); return; }
     const files = reelFiles(req.body?.mediaUrls);
     if (!files) return res.status(400).json(body('bad_media', lang));
-    const provider = factoryProvider(workspace);
     // The uploads are only inputs: they are removed whatever happens, so no reel media stays on disk.
-    if (!paidGate(req, res, provider, lang)) { dropUploads(files); return; }
+    const gate = paidGate(req, res, provider, lang, reelFileEstimateUsd(lang));
+    if (!gate) { dropUploads(files); return; }
     const call = closable(res);
     let sent = false;
+    const label = `Content Factory · style from reel file (${files.length} file${files.length > 1 ? 's' : ''})`;
     try {
       const measured = await analyse({ files: files.map(entry => entry.file), signal: call.signal });
       sent = true;
       const result = await styleFromEvidence({ ...measured, provider, lang, signal: call.signal }, buildRunners(req));
-      await logUsage(user, provider, `Content Factory · style from reel file (${files.length} file${files.length > 1 ? 's' : ''}, ${measured.images.length} frames)`);
+      if (provider === 'gemini') await chargeGemini(req, user, gate, result.usage, `${label}, ${measured.images.length} frames`);
+      else await logUsage(user, provider, `${label}, ${measured.images.length} frames`);
       log(`[content-factory] style-reel status=done provider=${provider} frames=${measured.images.length} scenes=${measured.evidence.sceneCount}`);
       return res.status(200).json({ result: { ...result, evidence: measured.evidence } });
     } catch (error) {
-      if (provider === 'gemini' && sent && call.signal.aborted) await logUsage(user, provider, `Content Factory · style from reel file (stopped, ${files.length} file${files.length > 1 ? 's' : ''})`).catch(() => undefined);
+      if (provider === 'gemini' && sent && (call.signal.aborted || error?.code === 'bad_style')) await chargeGemini(req, user, gate, null, `${label} (${call.signal.aborted ? 'stopped' : 'unusable answer'})`).catch(() => undefined);
       return failAi(res, error, lang, 'style-reel');
     }
     finally { call.done(); dropUploads(files); }
@@ -167,28 +210,20 @@ export function createStyleRoutes({ workspace, buildRunners, provider: factoryPr
     if (!token) return res.status(409).json(body('apify_missing', lang, { quote }));
     // The cap counts what the episode already spent or approved (production core), not this call alone.
     // An unsaved draft has no record yet: its cap comes from the setup fields the panel shows.
-    let cap = null, committedUsd = 0;
-    if (req.body?.projectId != null) {
-      let project;
-      try { project = readProject(workspace, req.body.projectId); } catch { return res.status(400).json(body('invalid_id', lang)); }
-      if (project) {
-        cap = getBudgetCapUsd(project);
-        const money = budgetView(normalizeProduction(project.production), cap);
-        committedUsd = money.committedUsd + money.pendingUsd;
-      }
-    } else {
-      const draftCap = Number(req.body?.budgetCapUsd);
-      cap = req.body?.budgetCapUsd != null && Number.isFinite(draftCap) && draftCap > 0 ? draftCap : null;
-    }
-    const overBudget = cap !== null && committedUsd + quote.maxCostUsd > cap + 1e-9;
+    // Earlier lookups, Gemini calls and production are all in the episode's committed money.
+    const money = moneyOf(req, res, lang);
+    if (!money) return;
+    const cap = money.capUsd, committedUsd = money.committedUsd;
+    const overBudget = overCap(money, quote.maxCostUsd);
     // Step 1: the quote only. Nothing is sent to Apify until the user approves this amount.
     if (req.body?.approvedCostUsd === undefined) return res.status(200).json({ quote: { ...quote, budgetCapUsd: cap, committedUsd: Math.round(committedUsd * 10000) / 10000, overBudget } });
     if (overBudget) return res.status(402).json(body('over_budget', lang, { quote }));
     if (req.body.approvedCostUsd !== quote.maxCostUsd) return res.status(409).json(body('approval_mismatch', lang, { quote }));
     const actor = REEL_ACTORS[parsed.platform];
     const call = closable(res);
-    // Logged at the approved cap whenever the run may have started (Apify keeps running and bills after an abort).
+    // Logged (and counted on the episode) at the approved cap whenever the run may have started (Apify keeps running and bills after an abort).
     const logRun = async () => {
+      if (money.project) recordSideCost(workspace, money.project.id, { kind: 'apify_reel', usd: actor.maxChargeUsd, label: `reel metadata: ${parsed.url}` });
       try {
         await workspace.client(true).from('usage_logs').insert({ user_id: user.id, action: 'enhance', model: `apify/${actor.actor.replace('~', '/')}`, prompt: `Content Factory · reel metadata: ${parsed.url}`.slice(0, 500), image_count: 0, estimated_cost: actor.maxChargeUsd });
       } catch { /* usage logging never fails a finished call */ }

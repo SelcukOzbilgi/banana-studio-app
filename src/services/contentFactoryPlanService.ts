@@ -11,8 +11,10 @@ export class FactoryRequestError extends Error {
   code: string;
   status: number;
   messages: { tr: string; en: string } | null;
-  constructor(status: number, code: string, message: string, messages: { tr: string; en: string } | null) {
-    super(message); this.name = 'FactoryRequestError'; this.status = status; this.code = code; this.messages = messages;
+  /** The server's answer body (e.g. `estimateUsd` of a paid call that needs confirming). */
+  data: Record<string, unknown> | null;
+  constructor(status: number, code: string, message: string, messages: { tr: string; en: string } | null, data: Record<string, unknown> | null = null) {
+    super(message); this.name = 'FactoryRequestError'; this.status = status; this.code = code; this.messages = messages; this.data = data;
   }
 }
 
@@ -37,15 +39,16 @@ async function send<T>(path: string, init: { method: 'GET' | 'POST'; body?: unkn
   }
   let data: any = null;
   try { data = await response.json(); } catch { /* handled below */ }
-  if (!response.ok) throw new FactoryRequestError(response.status, String(data?.code ?? response.status), String(data?.error ?? `HTTP ${response.status}`), data?.messages && typeof data.messages.tr === 'string' ? data.messages : null);
+  if (!response.ok) throw new FactoryRequestError(response.status, String(data?.code ?? response.status), String(data?.error ?? `HTTP ${response.status}`), data?.messages && typeof data.messages.tr === 'string' ? data.messages : null, data && typeof data === 'object' ? data : null);
   return data as T;
 }
 
 export const enhanceFactoryTopic = (input: { topic: string; formatId: string | null; projectId: string | null; lang: FactoryLanguage }, signal?: AbortSignal) =>
   send<{ result: TopicEnhanceResult }>('/api/content-factory-enhance', { method: 'POST', body: input, signal }).then(data => data.result);
 
-export const startFactoryPlan = (projectId: string, lang: FactoryLanguage, mode: 'plan' | 'critique' = 'plan') =>
-  send<{ run: PlanRunView }>('/api/content-factory-plan', { method: 'POST', body: { projectId, lang, mode } }).then(data => data.run);
+/** A paid (Gemini) run answers 402 `paid_confirm` with `estimateUsd` until it is sent again with `confirmUsd` equal to it. */
+export const startFactoryPlan = (projectId: string, lang: FactoryLanguage, mode: 'plan' | 'critique' = 'plan', confirmUsd?: number) =>
+  send<{ run: PlanRunView }>('/api/content-factory-plan', { method: 'POST', body: { projectId, lang, mode, ...(confirmUsd !== undefined ? { confirmUsd } : {}) } }).then(data => data.run);
 
 export const getFactoryPlanRun = (projectId: string, signal?: AbortSignal) =>
   send<{ run: PlanRunView | null }>(`/api/content-factory-plan?projectId=${encodeURIComponent(projectId)}`, { method: 'GET', signal }).then(data => data.run);

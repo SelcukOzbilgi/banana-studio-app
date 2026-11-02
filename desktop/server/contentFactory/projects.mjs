@@ -12,6 +12,7 @@ import { findFormat } from '../../../src/lib/contentFactory/formats.ts';
 import { productionActivity, reachedStep, recordProgress } from '../../../src/lib/contentFactory/steps.ts';
 import { updatePlan } from './planStore.mjs';
 import { STYLE_RPCS, styleRpc } from './styles/store.mjs';
+import { IN_FLIGHT, normalizeProduction } from './generate/model.mjs';
 
 export const PROJECTS = 'content_factory_projects';
 const SETTINGS_KEY = 'contentFactorySettings';
@@ -110,8 +111,14 @@ export function contentFactoryRpc(workspace, name, args = {}) {
     case 'update_content_factory_project': return update(workspace, args);
     case 'delete_content_factory_project': {
       const id = requireId(args.p_id);
-      if (!workspace.get(PROJECTS, id)) throw failure('CF_NOT_FOUND', 'Draft not found.');
-      workspace.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(PROJECTS, id);
+      transaction(workspace, () => {
+        const row = workspace.get(PROJECTS, id);
+        if (!row) throw failure('CF_NOT_FOUND', 'Draft not found.');
+        // A sent (paid) job is only fetched and logged through its episode: deleting it now would leave the run unchecked.
+        const sent = Object.values(normalizeProduction(row.production).items).some(item => (item?.attempts ?? []).some(attempt => IN_FLIGHT.has(attempt?.status)));
+        if (sent) throw failure('CF_BUSY', 'Paid jobs of this episode are still running.');
+        workspace.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(PROJECTS, id);
+      });
       for (const listener of deleteListeners.get(workspace) ?? []) { try { listener(id); } catch { /* a listener never fails the delete */ } }
       return true;
     }

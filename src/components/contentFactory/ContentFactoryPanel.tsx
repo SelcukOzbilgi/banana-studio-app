@@ -5,7 +5,7 @@ import {
   closeContentFactory, getFactoryUiState, loadFactorySettings, refreshFactoryProjects, setFactoryLanguage, useFactoryUi, type FactoryErrorCode,
 } from '../../services/contentFactoryService';
 import { draftFormatCard } from '../../lib/contentFactory/styles';
-import { episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
+import { STYLE_DRAFT_MODES, episodeLabel, type FactoryStepId } from '../../lib/contentFactory/project';
 import { previewScenes } from '../../lib/contentFactory/preview';
 import { FACTORY_LANGUAGES, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
 import { budgetOverage, getBudgetCapUsd } from '../../lib/contentFactory/budget';
@@ -132,30 +132,50 @@ export default function ContentFactoryPanel() {
   const blockerKey: MessageKey | null = draft.loading ? 'plan.blocked.loading'
     : running ? 'plan.blocked.running'
     : !draft.fields.topic.trim() ? 'plan.needsTopic'
-    : !format && !freeMode ? 'plan.needsFormat' : null;
+    : !format && !freeMode ? 'plan.needsFormat'
+    // Konudan öner / Reel'den çıkar with nothing picked would silently plan with the preset card.
+    : STYLE_DRAFT_MODES.includes(draft.fields.styleMode) && !draft.fields.style ? 'plan.needsStyle' : null;
   const createBlocker = blockerKey ? t(language, blockerKey) : null;
   // The plan step's blocker hint is a link back to setup; a missing topic also focuses the topic field.
   const [focusTopic, setFocusTopic] = useState(0);
   const fixTopic = useCallback(() => { setViewing('setup'); setFocusTopic(n => n + 1); }, []);
   const fixBlocker = blockerKey === 'plan.needsTopic' ? fixTopic
-    : blockerKey === 'plan.needsFormat' ? () => setViewing('setup')
+    : blockerKey === 'plan.needsFormat' || blockerKey === 'plan.needsStyle' ? () => setViewing('setup')
     : blockerKey === 'plan.blocked.running' ? () => setViewing('plan') : null;
   useEffect(() => {
     if (focusTopic && viewing === 'setup') topicRef.current?.focus();
   }, [focusTopic, viewing]);
   const canCreate = !createBlocker;
+  const [planEditError, setPlanEditError] = useState<string | null>(null);
   const createPlan = useCallback(async () => {
     if (createBlocker) return;
-    // Rewriting the plan cancels approved jobs not sent yet (the server never sends them against the new plan): ask first.
-    const approvedJobs = planState ? (production.view?.items ?? []).filter(isBusy).length : 0;
-    if (approvedJobs && !window.confirm(t(language, 'plan.regenerateBusy', { count: approvedJobs }))) return;
+    // Rewriting the plan replaces it and its edits, and cancels approved jobs not sent yet: always ask first, from any step.
+    if (planState) {
+      const approvedJobs = (production.view?.items ?? []).filter(isBusy).length;
+      if (!window.confirm(approvedJobs ? `${t(language, 'plan.regenerateBusy', { count: approvedJobs })}\n\n${t(language, 'plan.regenerateConfirm')}` : t(language, 'plan.regenerateConfirm'))) return;
+    }
     if ((!draft.project || draft.dirty) && !await draft.save()) return;
     const project = draft.getProject();
     if (!project) return;
+    // A plan edit still waiting for its autosave is saved first, so the run starts from (and saves over) the current revision.
+    setPlanEditError(null);
+    if (!await editor.flush()) { setViewing('plan'); setPlanEditError(t(language, 'plan.saveFirst')); return; }
     setViewing('plan');
     await planRun.start(project.id, 'plan');
-  }, [createBlocker, draft, planRun, planState, production.view, language]);
-  const runCritic = useCallback(() => { if (projectId && !running) void planRun.start(projectId, 'critique'); }, [projectId, running, planRun]);
+  }, [createBlocker, draft, planRun, planState, production.view, language, editor]);
+  const runCritic = useCallback(() => {
+    if (!projectId || running) return;
+    void (async () => {
+      setPlanEditError(null);
+      if (!await editor.flush()) { setPlanEditError(t(language, 'plan.saveFirst')); return; }
+      await planRun.start(projectId, 'critique');
+    })();
+  }, [projectId, running, planRun, editor, language]);
+  // Kareler and Video edit the plan too (looks, prompts, still/clip): they show whether that edit is saved.
+  const planEditNote = editor.locked ? t(language, 'plan.editState.locked')
+    : editor.saveState === 'saving' ? t(language, 'plan.editState.saving')
+    : editor.saveState === 'error' ? t(language, 'plan.editState.error')
+    : editor.saveState === 'conflict' ? t(language, 'plan.editState.conflict') : null;
   const enhanceRef = useRef(enhance.run); enhanceRef.current = enhance.run;
 
   const close = useCallback(() => {
@@ -231,6 +251,7 @@ export default function ContentFactoryPanel() {
   };
 
   const title = draft.project ? episodeLabel(draft.project) : t(language, 'panel.newEpisode');
+  const headerAction: 'plan' | 'next' | null = !planState || viewing === 'setup' || viewing === 'plan' ? 'plan' : viewing === 'done' ? null : 'next';
   const latest = !draft.project && !draft.fields.topic && ui.projects?.length ? ui.projects[0] : null;
   const saveLabel = draft.saveState === 'saving' ? t(language, 'save.saving')
     : draft.saveState === 'error' ? t(language, 'save.error')
@@ -259,10 +280,15 @@ export default function ContentFactoryPanel() {
           <Save size={15} />{t(language, 'save.action')}<kbd className="font-mono text-[10.5px] text-violet-300/70">{t(language, 'save.hint')}</kbd>
         </button>}
         {createBlocker && !running && <BlockerHint text={createBlocker} onFix={fixBlocker} className="max-w-[220px] truncate" />}
-        <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? (overByUsd ? t(language, 'budget.overBy', { amount: formatUsd(language, overByUsd) }) : undefined)}
+        {/* The primary action is the next sensible one (10 §2.5): write the plan, rewrite it on Kurulum/Plan, otherwise go to the next step. */}
+        {headerAction === 'plan' ? <button type="button" onClick={() => void createPlan()} disabled={!canCreate} title={createBlocker ?? (overByUsd ? t(language, 'budget.overBy', { amount: formatUsd(language, overByUsd) }) : undefined)}
           className={`flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] font-bold text-gray-900 ${overByUsd ? 'bg-amber-300 hover:bg-amber-200' : 'bg-lime-300 hover:bg-lime-200'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60 disabled:cursor-not-allowed disabled:border disabled:border-white/[0.05] disabled:bg-gray-800/80 disabled:text-gray-500`}>
           {running ? <><Loader2 size={15} className="cf-spin" />{t(language, 'plan.running')}</> : <>{t(language, planState ? 'plan.regenerate' : 'setup.createPlan')}{overByUsd ? <span className="font-semibold">· {t(language, 'budget.overBy', { amount: formatUsd(language, overByUsd) })}</span> : null}<ArrowRight size={15} /></>}
         </button>
+          : headerAction === 'next' ? <button type="button" onClick={() => setViewing(nextStep(viewing, 1))}
+            className="flex h-9 items-center gap-1.5 rounded-xl bg-lime-300 px-3.5 text-[12.5px] font-bold text-gray-900 hover:bg-lime-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/60">
+            {t(language, 'step.next', { step: t(language, `step.${nextStep(viewing, 1)}` as const) })}<ArrowRight size={15} />
+          </button> : null}
         <Segmented label={t(language, 'panel.language')} value={language} onChange={value => void setFactoryLanguage(value)}
           options={FACTORY_LANGUAGES.map(value => ({ value, label: value.toUpperCase() }))} />
         <button type="button" onClick={close} aria-label={t(language, 'panel.close')} className="grid h-9 w-9 place-items-center rounded-lg text-gray-400 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50"><X size={18} /></button>
@@ -287,6 +313,10 @@ export default function ContentFactoryPanel() {
         <main className="cf-scroll min-w-0 p-4 lg:overflow-y-auto lg:p-5" aria-busy={draft.loading || undefined}>
           <div className="mb-3 md:hidden"><StepRail language={language} projectStep={progressStep} viewing={viewing} onSelect={setViewing} cost={railCost} subtitle={railSubtitle} /></div>
           <div key={viewing} className="cf-step-in mx-auto max-w-[1040px]">
+            {!draft.loading && (viewing === 'frames' || viewing === 'video') && planEditNote && <p role="status" className={`mb-3 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${editor.saveState === 'saving' ? 'border-white/10 text-gray-400' : 'border-amber-400/25 bg-amber-500/[0.06] text-amber-200'}`}>
+              {editor.saveState === 'saving' ? <Loader2 size={12} className="cf-spin" /> : <AlertTriangle size={12} />}{planEditNote}
+              {editor.saveState === 'conflict' && <button type="button" onClick={() => setViewing('plan')} className="ml-auto underline">{t(language, 'step.plan')}</button>}</p>}
+            {!draft.loading && viewing === 'plan' && planEditError && <p role="alert" className="mb-3 text-[11px] text-amber-300">{planEditError}</p>}
             {draft.loading ? <p className="flex items-center gap-2 py-10 text-gray-500"><Loader2 size={14} className="cf-spin" />{t(language, 'panel.loading')}</p>
               : viewing === 'setup'
                 ? <>

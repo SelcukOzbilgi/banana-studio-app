@@ -2,6 +2,7 @@
 //
 // One project's production lives on its record under `production`:
 //   { version, revision, items: { [itemId]: Item }, approvals: Approval[], folder }
+// sideCosts [{ kind, usd, approx, at, label }]: paid calls outside production (Gemini, Apify; sideCosts.mjs)
 // Item     { id, kind, ref, locked, selected: n|null, attempts: Attempt[] }
 // Attempt  { n, status, approvalId, estimateUsd, verified, basePrompt, planGeneration,
 //            generationId, submittedAt, finishedAt, actualUsd, charged, asset, error, waitReason }
@@ -44,8 +45,10 @@ export const attemptGenerationId = (projectId, itemId, n) =>
   `cf_${createHash('sha256').update(`${projectId}|${itemId}|${n}`).digest('hex').slice(0, 40)}`;
 
 export function emptyProduction() {
-  return { version: PRODUCTION_VERSION, revision: 0, items: {}, approvals: [], folder: null };
+  return { version: PRODUCTION_VERSION, revision: 0, items: {}, approvals: [], folder: null, sideCosts: [] };
 }
+
+const validSideCost = entry => entry && typeof entry === 'object' && typeof entry.kind === 'string' && Number.isFinite(entry.usd) && entry.usd >= 0;
 
 /** Accepts whatever is stored; anything unreadable starts empty (never throws). */
 export function normalizeProduction(value) {
@@ -56,6 +59,7 @@ export function normalizeProduction(value) {
     items: value.items && typeof value.items === 'object' && !Array.isArray(value.items) ? value.items : {},
     approvals: Array.isArray(value.approvals) ? value.approvals : [],
     folder: value.folder && typeof value.folder === 'object' ? value.folder : null,
+    sideCosts: Array.isArray(value.sideCosts) ? value.sideCosts.filter(validSideCost) : [],
   };
 }
 
@@ -109,16 +113,23 @@ export const selectedAttempt = item => {
   const chosen = item.selected != null ? item.attempts.find(a => a.n === item.selected && a.status === STATUS.DONE) : null;
   return chosen ?? [...item.attempts].reverse().find(a => a.status === STATUS.DONE) ?? null;
 };
-/** A dependency is ready when its item has a finished, selected result and is locked (sheet locked, still approved). */
-export const isReady = item => !!item?.locked && !!selectedAttempt(item)?.asset;
+/** Whether a result was made for (or accepted under) this plan generation. Null on either side means "any" (carried, legacy). */
+export const isCurrent = (attempt, planGeneration) => !!attempt && (attempt.planGeneration == null || planGeneration == null || attempt.planGeneration === planGeneration);
+/**
+ * A dependency is ready when its item has a finished, selected result for the
+ * current plan and is locked (sheet locked, still approved). A lock from an
+ * older plan does not count: the same id may now describe other content.
+ */
+export const isReady = (item, planGeneration = null) => !!item?.locked && !!selectedAttempt(item)?.asset && isCurrent(selectedAttempt(item), planGeneration);
 
 /** What an item still needs: nothing (has a current result or a run), or a new attempt. */
 export function itemNeed(item, planGeneration) {
   const latest = latestAttempt(item);
-  if (item?.locked && selectedAttempt(item)) return 'locked';
-  if (latest && (IN_FLIGHT.has(latest.status) || PENDING.has(latest.status))) return 'in_flight';
   const done = selectedAttempt(item);
-  if (done && (done.planGeneration == null || planGeneration == null || done.planGeneration === planGeneration)) return 'done';
+  const current = isCurrent(done, planGeneration);
+  if (item?.locked && done && current) return 'locked';
+  if (latest && (IN_FLIGHT.has(latest.status) || PENDING.has(latest.status))) return 'in_flight';
+  if (done && current) return 'done';
   return 'needed';
 }
 
@@ -127,7 +138,10 @@ export function itemNeed(item, planGeneration) {
  * pending = approved, not sent. Unknown actual costs (and failures with an unknown charge) count at their estimate.
  */
 export function budgetView(production, capUsd) {
-  let spent = 0, inFlight = 0, pending = 0, spentApprox = false;
+  let spent = 0, inFlight = 0, pending = 0, spentApprox = false, side = 0;
+  // Paid calls outside production (Gemini, Apify) are spent money of the episode too.
+  for (const entry of production.sideCosts ?? []) { side += entry.usd; if (entry.approx) spentApprox = true; }
+  spent += side;
   for (const item of Object.values(production.items)) {
     for (const attempt of item.attempts ?? []) {
       const estimate = Number.isFinite(attempt.estimateUsd) ? attempt.estimateUsd : 0;
@@ -141,7 +155,7 @@ export function budgetView(production, capUsd) {
   }
   const cap = Number.isFinite(capUsd) && capUsd > 0 ? capUsd : null;
   const committed = round4(spent + inFlight);
-  return { capUsd: cap, spentUsd: round4(spent), inFlightUsd: round4(inFlight), pendingUsd: round4(pending), committedUsd: committed, spentApprox };
+  return { capUsd: cap, spentUsd: round4(spent), inFlightUsd: round4(inFlight), pendingUsd: round4(pending), committedUsd: committed, spentApprox, sideUsd: round4(side) };
 }
 
 /** Kinds without an adapter (audio today) are listed, never quoted. */

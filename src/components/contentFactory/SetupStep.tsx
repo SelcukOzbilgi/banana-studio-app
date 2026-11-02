@@ -1,8 +1,8 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, Check, Loader2, Lock, Sparkles, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { EnhanceModelBadge } from '../EnhanceModelBadge';
 import { BOGAZ_DUELLOSU, estimateSceneCount, findFormat, type FactoryLanguage, type FormatCard } from '../../lib/contentFactory/formats';
-import { DURATIONS, LIMITS, PAYMENT_MODES, PLAN_STRATEGIES, STYLE_MODES, usesDraftStyle, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
+import { DURATIONS, LIMITS, PAYMENT_MODES, STYLE_MODES, usesDraftStyle, type DraftFields, type DraftPatch, type DurationSec, type StyleMode } from '../../lib/contentFactory/project';
 import { draftFormatCard, type CustomStyle } from '../../lib/contentFactory/styles';
 import { MyStylesMenu, ReelPanel, sourceKey, StyleEditor, SuggestPanel, presetStyle, useSavedStyles, useStyleStatus, type SavedStylesController } from './StyleModes';
 import { formatSeconds, formatUsd, t, type MessageKey } from '../../lib/contentFactory/i18n';
@@ -79,7 +79,8 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
           menu={<MyStylesMenu language={language} saved={saved} onPick={style => pickStyle(style, 'custom')} />} />}
         {(fields.styleMode === 'custom' || fields.styleMode === 'suggest' || fields.styleMode === 'reel') && <div className="flex flex-col gap-3">
           <p className="text-[11.5px] leading-relaxed text-gray-400">{t(language, `style.intro.${fields.styleMode}` as const)}</p>
-          {fields.styleMode === 'suggest' && <SuggestPanel language={language} topic={fields.topic} status={status} current={fields.style} onPick={style => pickStyle(style)} onFocusTopic={focusTopic} />}
+          {fields.styleMode === 'suggest' && <SuggestPanel language={language} topic={fields.topic} status={status} current={fields.style} onPick={style => pickStyle(style)} onFocusTopic={focusTopic}
+            projectId={projectId} budgetCapUsd={fields.budgetCapUsd} onFixBudget={fixBudget} />}
           {fields.styleMode === 'reel' && <ReelPanel language={language} status={status} refreshStatus={() => void refreshStatus()} paymentMode={fields.paymentMode} budgetCapUsd={fields.budgetCapUsd}
             projectId={projectId} onPick={style => pickStyle(style)} onFixBudget={fixBudget} />}
           <CurrentStyle language={language} style={fields.style} saved={saved} onPick={style => pickStyle(style)}
@@ -154,14 +155,14 @@ export function SetupStep({ language, fields, onChange, showIssues, topicRef, en
         <EnhanceModelBadge slot="contentFactory" />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
-        <Segmented label={t(language, 'setup.planner')} value={fields.planner.strategy} size="sm" onChange={strategy => onChange({ planner: { ...fields.planner, strategy } })}
-          options={PLAN_STRATEGIES.map(value => ({ value, label: t(language, `setup.strategy.${value}` as const) }))} />
+        {/* Compare / merge planning is not built yet: one plan is written, and the panel says so instead of offering a switch that does nothing. */}
+        <span className="rounded-lg border border-white/10 bg-black/20 px-2 py-1 text-[11px] text-gray-300" title={t(language, 'setup.strategy.soon')}>{t(language, 'setup.strategy.single')}<span className="ml-1.5 text-[10px] text-gray-500">· {t(language, 'setup.strategy.soon')}</span></span>
         <Switch checked={fields.planner.critic} onChange={critic => onChange({ planner: { ...fields.planner, critic } })} label={t(language, 'setup.critic')} description={t(language, 'setup.criticHint')} />
       </div>
       <ol className="mt-3 flex flex-wrap items-center gap-1.5 text-[10.5px] text-gray-400" aria-label={t(language, 'setup.planner')}>
         {(['setup.flow.draft', 'setup.flow.check', ...(fields.planner.critic ? ['setup.flow.critic', 'setup.flow.fix'] as const : []), 'setup.flow.review'] as const).map((key, index) => <li key={key} className="flex items-center gap-1.5">
           {index > 0 && <ArrowRight size={10} className="text-gray-600" aria-hidden="true" />}
-          <span className={`rounded-lg border bg-black/20 px-2 py-0.5 ${key === 'setup.flow.critic' || key === 'setup.flow.fix' ? 'border-violet-400/25 text-violet-300' : 'border-white/10'}`}>{key === 'setup.flow.draft' && fields.planner.strategy !== 'single' ? `${t(language, key)} ×2` : t(language, key)}</span>
+          <span className={`rounded-lg border bg-black/20 px-2 py-0.5 ${key === 'setup.flow.critic' || key === 'setup.flow.fix' ? 'border-violet-400/25 text-violet-300' : 'border-white/10'}`}>{t(language, key)}</span>
         </li>)}
       </ol>
     </section>
@@ -274,16 +275,24 @@ function BudgetCapField({ language, value, onChange }: { language: FactoryLangua
   const id = useId();
   const [custom, setCustom] = useState(() => !isQuickPickCap(value));
   const [text, setText] = useState(() => (isQuickPickCap(value) || value === null ? '' : String(value)));
+  // Another draft (new episode, reload, delete) brings its own cap: the field follows it instead of keeping the old custom amount.
+  const emitted = useRef(value);
+  useEffect(() => {
+    if (value === emitted.current) return;
+    emitted.current = value;
+    setCustom(!isQuickPickCap(value)); setText(isQuickPickCap(value) || value === null ? '' : String(value));
+  }, [value]);
+  const emit = (next: number | null) => { emitted.current = next; onChange(next); };
   const parsed = parseBudgetCapInput(text);
   const choice: CapChoice = custom ? 'custom' : value;
   const pick = (next: CapChoice) => {
     if (next === 'custom') { setCustom(true); if (!text && value !== null) setText(String(value)); return; }
-    setCustom(false); onChange(next);
+    setCustom(false); emit(next);
   };
   const type = (next: string) => {
     setText(next);
     const result = parseBudgetCapInput(next);
-    if (result.ok) onChange(result.value);
+    if (result.ok) emit(result.value);
   };
   const error = custom && text.trim() && parsed.ok === false ? t(language, `budget.error.${parsed.error}` as MessageKey) : null;
   return <div>

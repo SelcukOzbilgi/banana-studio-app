@@ -325,13 +325,17 @@ test('critic: Claude runs on the button, Gemini only with the shown estimate; us
   assert.equal(logs.find(l => /claude/.test(l.model)).estimated_cost, 0);
   const paid = logs.find(l => /gemini/.test(l.model)).estimated_cost;
   assert.ok(paid > 0 && paid < estimate);
+  assert.equal(calls[1][1].maxOutputTokens, 8192, 'the Gemini critic is capped at the output its estimate counts');
+  // The paid critique is spent money of the episode: the next cap check and Bitti count it.
+  assert.deepEqual(store.get(PROJECTS, id).production.sideCosts.map(e => [e.kind, e.usd]), [['gemini_montage_critic', Math.round(paid * 1e4) / 1e4]]);
   // A cap the episode's spend already fills: the paid critique is refused before any call.
   store.put(PROJECTS, id, { ...store.get(PROJECTS, id), budgetCapUsd: 0.01 });
   answer = await call(svc, 'POST', { action: 'critique', projectId: id, provider: 'gemini', confirmUsd: estimate });
   assert.equal(answer.status, 402);
   assert.equal(answer.body.code, 'over_budget');
   assert.equal(calls.length, 2, 'no Gemini call over the cap');
-  assert.equal(estimateGeminiCritiqueUsd(4000, Date.UTC(2026, 9, 31)), 0.02);
+  // 1000 prompt tokens + the 8192-token output cap at the intro price, rounded up to a cent.
+  assert.equal(estimateGeminiCritiqueUsd(4000, Date.UTC(2026, 9, 31)), Math.ceil((1000 * 0.75 + 8192 * 3.75) / 1e6 * 100) / 100);
   assert.equal(parseCritique('not json', SCENES), null);
 });
 

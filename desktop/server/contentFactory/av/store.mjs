@@ -4,7 +4,7 @@
 // user can also drop files into it in Finder. No provider calls here.
 
 import fs from 'node:fs';
-import { normalizeProduction, selectedAttempt } from '../generate/model.mjs';
+import { isCurrent, normalizeProduction, selectedAttempt } from '../generate/model.mjs';
 import { PROJECTS, readFactoryProject } from '../generate/store.mjs';
 import { AUDIO_FILE, MixError, applyMixChange, normalizeMix } from './mix.mjs';
 
@@ -77,6 +77,7 @@ export function selectedClipFiles(workspace, project) {
   for (const item of Object.values(production.items)) {
     if (item?.kind !== 'video') continue;
     const attempt = selectedAttempt(item);
+    if (!isCurrent(attempt, project?.planState?.generation ?? null)) continue;
     const file = attempt?.asset?.storagePath ? existing(workspace, attempt.asset.storagePath) : null;
     if (file) out[item.ref] = { file, seconds: Number.isFinite(attempt.seconds) ? attempt.seconds : null };
   }

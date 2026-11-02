@@ -12,6 +12,10 @@ import { STYLE_DURATIONS, STYLE_FIELDS, STYLE_LIMITS, sanitizeStyle, snapDuratio
 
 export const SUGGESTION_COUNT = 3;
 export const SUGGEST_TOPIC_MAX = 2000;
+/** Output allowance of one style call (answer + thinking). Gemini is capped at it, so the shown estimate is an upper bound. */
+export const STYLE_OUTPUT_TOKENS = 8192;
+/** Room the measured evidence (cut times, beats) takes in the extract prompt, for the estimate before the files are measured. */
+const EVIDENCE_ALLOWANCE_CHARS = 4000;
 const RUNNER_KEYS = { claude: 'runClaude', gemini: 'runGemini' };
 const LANGUAGE = { tr: 'Turkish', en: 'English' };
 
@@ -108,11 +112,30 @@ async function callRunner(deps, { provider, lang, step, prompt, schema, signal, 
   const run = deps[RUNNER_KEYS[provider]];
   if (typeof run !== 'function') throw new PlanError('provider_unavailable', stepParams(step, provider), { lang });
   try {
-    return await run({ step, system: prompt.system, user: prompt.user, schema, effort: 'medium', signal, ...(images?.length ? { images } : {}) });
+    return await run({ step, system: prompt.system, user: prompt.user, schema, effort: 'medium', maxOutputTokens: STYLE_OUTPUT_TOKENS, signal, ...(images?.length ? { images } : {}) });
   } catch (error) {
     if (signal?.aborted || error?.code === 'aborted') throw new PlanError('aborted', {}, { lang });
     throw new PlanError('provider_failed', { ...stepParams(step, provider), ...failureDetail(error) }, { lang, cause: error });
   }
+}
+
+/** The suggest call's prompt and schema (shared by the call and its estimate). */
+function suggestRequest({ topic, lang, savedStyles }) {
+  const preset = styleFromFormat(BOGAZ_DUELLOSU, lang);
+  const known = new Map([[BOGAZ_DUELLOSU.id, preset], ...(savedStyles ?? []).slice(0, 30).map(style => [style.id, style])]);
+  const catalog = [...known.entries()].map(([id, style]) => ({ id, name: style.name, description: style.description, totalSeconds: style.totalSeconds, bpm: style.bpm, hook: style.rows.hook.text }));
+  return { known, schema: buildSuggestSchema([...known.keys()]), prompt: buildSuggestPrompt({ topic, lang, catalog }) };
+}
+const promptChars = (prompt, schema) => prompt.system.length + prompt.user.length + JSON.stringify(schema).length;
+
+/** Prompt size of a suggest call (characters, schema included), for the paid estimate. */
+export function suggestPromptChars({ topic = '', lang = 'tr', savedStyles = [] } = {}) {
+  const request = suggestRequest({ topic: String(topic ?? '').trim().slice(0, SUGGEST_TOPIC_MAX), lang, savedStyles });
+  return promptChars(request.prompt, request.schema);
+}
+/** Prompt size of a reel-file call before the files are measured (evidence allowance), plus its frame count. */
+export function extractPromptChars({ lang = 'tr' } = {}) {
+  return promptChars(buildExtractPrompt({ lang, evidence: {} }), buildExtractSchema()) + EVIDENCE_ALLOWANCE_CHARS;
 }
 
 /**
@@ -124,11 +147,8 @@ export async function suggestStyles(input, deps) {
   const topic = typeof input.topic === 'string' ? input.topic.trim() : '';
   if (!topic) throw new PlanError('empty_topic', {}, { lang });
   if (topic.length > SUGGEST_TOPIC_MAX) throw new PlanError('topic_too_long', { length: topic.length, max: SUGGEST_TOPIC_MAX }, { lang });
-  const preset = styleFromFormat(BOGAZ_DUELLOSU, lang);
-  const known = new Map([[BOGAZ_DUELLOSU.id, preset], ...(input.savedStyles ?? []).slice(0, 30).map(style => [style.id, style])]);
-  const catalog = [...known.entries()].map(([id, style]) => ({ id, name: style.name, description: style.description, totalSeconds: style.totalSeconds, bpm: style.bpm, hook: style.rows.hook.text }));
-  const schema = buildSuggestSchema([...known.keys()]);
-  const output = await callRunner(deps, { provider, lang, step: 'suggest', prompt: buildSuggestPrompt({ topic, lang, catalog }), schema, signal });
+  const { known, schema, prompt } = suggestRequest({ topic, lang, savedStyles: input.savedStyles });
+  const output = await callRunner(deps, { provider, lang, step: 'suggest', prompt, schema, signal });
   if (signal?.aborted) throw new PlanError('aborted', {}, { lang });
   const parsed = parseModelJson(output);
   if (!parsed.ok || validateSchema(parsed.value, schema).length) throw new PlanError('bad_style', stepParams('suggest', provider), { lang });

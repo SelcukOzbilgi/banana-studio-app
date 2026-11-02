@@ -273,3 +273,23 @@ export async function critiquePlan(input = {}, deps = {}) {
     createdAt: new Date(clock.now()).toISOString(),
   };
 }
+
+/**
+ * Prompt sizes (characters, schema included) of the calls a run makes, for the
+ * estimate shown before a paid Gemini run: the draft call for `topic`, and the
+ * critic call for `plan` (or, before a plan exists, without one).
+ */
+export function planCallSizes(input = {}) {
+  const lang = PLAN_LANGUAGES.includes(input.lang) ? input.lang : 'tr';
+  const format = resolveFormat(input.format ?? freeFormatId(input.durationSec));
+  if (!format) return null;
+  const rules = effectiveRules(format, { videoScenes: input.videoScenes });
+  const lockedCharacters = Array.isArray(input.characters) && input.characters.length ? input.characters : undefined;
+  const context = { format, rules, lang, lockedCharacters };
+  const size = (prompt, schema) => prompt.system.length + prompt.user.length + JSON.stringify(schema).length;
+  const planSchema = buildPlanSchema(format, { lang });
+  return {
+    draft: size(buildPlanPrompt({ ...context, topic: String(input.topic ?? '').slice(0, TOPIC_MAX_CHARS), series: input.series }), planSchema),
+    critic: size(buildCriticPrompt({ ...context, plan: input.plan ?? {}, warnings: [] }), buildCritiqueSchema()),
+  };
+}

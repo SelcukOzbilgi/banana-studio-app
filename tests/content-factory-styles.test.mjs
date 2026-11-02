@@ -9,7 +9,8 @@ import { createContentFactoryRoutes } from '../desktop/server/contentFactory/rou
 import { buildStyleFormat, projectFormat } from '../desktop/server/contentFactory/styles/format.mjs';
 import { analyseReels, parseCuts, sceneLengths, stripFromLengths } from '../desktop/server/contentFactory/styles/reelFile.mjs';
 import { normalizeReelItem, parseReelUrl, styleFromReelMetadata } from '../desktop/server/contentFactory/styles/reelUrl.mjs';
-import { buildSuggestSchema, buildExtractSchema } from '../desktop/server/contentFactory/styles/ai.mjs';
+import { STYLE_OUTPUT_TOKENS, buildSuggestSchema, buildExtractSchema } from '../desktop/server/contentFactory/styles/ai.mjs';
+import { reelFileEstimateUsd, suggestEstimateUsd } from '../desktop/server/contentFactory/styles/routes.mjs';
 import { buildPlanSchema, validatePlan, validateSchema } from '../desktop/server/contentFactory/plan/schema.mjs';
 import { buildPlanPrompt } from '../desktop/server/contentFactory/plan/prompts.mjs';
 import { effectiveRules } from '../desktop/server/contentFactory/plan/schema.mjs';
@@ -216,15 +217,42 @@ test('suggest: three styles from one Claude call (existing and new), free, logge
 test('suggest: Gemini is paid and runs only with the confirmation; bad answers and empty topics are refused', async () => {
   const gemini = fakeRunner({ styles: [card()] });
   const api = setup({ gemini, provider: 'gemini' });
-  const refused = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en' });
+  const project = ok('create_content_factory_project', { p_draft: { topic: 'Konu', budgetCapUsd: 10 } });
+  // The quote: an estimate from the prompt size and the capped output at the model price, checked against the episode cap.
+  const quoted = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: project.id, quoteOnly: true });
+  assert.equal(quoted.statusCode, 200);
+  const estimate = quoted.body.quote.estimateUsd;
+  assert.equal(estimate, suggestEstimateUsd('Konu', [], 'en'));
+  assert.ok(estimate > 0.01, 'a real estimate, not a flat cent');
+  assert.deepEqual([quoted.body.quote.budgetCapUsd, quoted.body.quote.committedUsd, quoted.body.quote.overBudget], [10, 0, false]);
+  const longer = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu '.repeat(300), lang: 'en', projectId: project.id, quoteOnly: true });
+  assert.ok(longer.body.quote.estimateUsd >= estimate, 'a longer prompt never costs less');
+  const refused = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: project.id });
   assert.equal(refused.statusCode, 402);
   assert.equal(refused.body.code, 'paid_confirm');
-  assert.equal(refused.body.estimateUsd, 0.01);
+  assert.equal(refused.body.estimateUsd, estimate);
+  assert.equal((await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: project.id, confirmPaid: true })).statusCode, 402, 'the old flag alone is not a confirmation');
   assert.equal(gemini.calls.length, 0, 'nothing is sent before the confirmation');
-  const done = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', confirmPaid: true });
+  const done = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: project.id, confirmUsd: estimate });
   assert.equal(done.statusCode, 200);
   assert.equal(gemini.calls.length, 1);
-  assert.equal(usageRows()[0].estimated_cost, null);
+  assert.equal(gemini.calls[0].maxOutputTokens, STYLE_OUTPUT_TOKENS, 'the call is capped at the output its estimate counts');
+  assert.ok(usageRows()[0].estimated_cost > 0, 'priced from the token usage');
+  const spent = store.get('content_factory_projects', project.id).production.sideCosts;
+  assert.deepEqual(spent.map(e => [e.kind, e.approx]), [['gemini_style', false]], 'counted on the episode');
+  // Over the cap (with what the episode already spent) it is refused before any call.
+  store.put('content_factory_projects', project.id, { ...store.get('content_factory_projects', project.id), budgetCapUsd: 0.5,
+    production: { ...store.get('content_factory_projects', project.id).production, sideCosts: [...spent, { kind: 'apify_reel', usd: 0.5, approx: false, at: 1, label: 'x' }] } });
+  const over = await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: project.id, confirmUsd: estimate });
+  assert.equal(over.statusCode, 402);
+  assert.equal(over.body.code, 'over_budget');
+  assert.equal(gemini.calls.length, 1);
+  // A named episode that does not exist is not "no cap".
+  assert.equal((await call(api['content-factory-style-suggest'], 'POST', { topic: 'Konu', lang: 'en', projectId: 'missing-project', confirmUsd: estimate })).statusCode, 404);
+  // The reel-file call is quoted the same way before any upload.
+  const reelQuote = await call(api['content-factory-style-reel'], 'POST', { lang: 'en', projectId: project.id, quoteOnly: true });
+  assert.equal(reelQuote.body.quote.estimateUsd, reelFileEstimateUsd('en'));
+  assert.equal(reelQuote.body.quote.overBudget, true);
 
   const bad = setup({ claude: fakeRunner({ styles: [{ nope: 1 }] }) });
   store.setting('enhanceTextModels', { contentFactory: 'anthropic/claude-opus-5.5' });
@@ -377,6 +405,9 @@ test('reel url route: quote first (no Apify call), then the approved run; the co
   assert.equal(logs.length, 1);
   assert.equal(logs[0].estimated_cost, 0.05);
   assert.equal(logs[0].model, 'apify/apify/instagram-scraper');
+  // The lookup is spent money of the episode: the next quote counts it.
+  const again = await call(api['content-factory-style-reel-url'], 'POST', { url, lang: 'tr', projectId: project.id });
+  assert.equal(again.body.quote.committedUsd, 0.05);
   assert.ok(!JSON.stringify(done.body).includes('apify-test-token'));
 });
 
@@ -430,7 +461,7 @@ test('style status: provider, ffmpeg and Apify availability for the disabled-but
   const api = setup({ reel: { locate: name => ({ present: name === 'ffmpeg', path: null }) }, apify: { token: () => undefined } });
   const res = await call(api['content-factory-style-status'], 'GET');
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { provider: 'claude', providerPaid: false, geminiEstimateUsd: 0.01, ffmpeg: { present: false }, apify: { configured: false }, maxReelFiles: 3 });
+  assert.deepEqual(res.body, { provider: 'claude', providerPaid: false, geminiEstimateUsd: suggestEstimateUsd('', []), ffmpeg: { present: false }, apify: { configured: false }, maxReelFiles: 3 });
 });
 
 test('extract schema stays inside the Claude structured-output subset', () => {

@@ -10,8 +10,8 @@ import type { PaymentMode } from '../../lib/contentFactory/project';
 import { requestErrorText } from '../../services/contentFactoryPlanService';
 import { factoryErrorCode } from '../../services/contentFactoryService';
 import {
-  deleteSavedStyle, extractStyleFromFiles, fetchReelUrl, getStyleStatus, listSavedStyles, quoteReelUrl, renameSavedStyle, saveStyle, suggestFactoryStyles,
-  type ReelMetadata, type ReelQuote, type StyleStatus,
+  deleteSavedStyle, extractStyleFromFiles, fetchReelUrl, getStyleStatus, listSavedStyles, quoteReelUrl, quoteStyleFromFiles, quoteStyleSuggest, renameSavedStyle, saveStyle, suggestFactoryStyles,
+  type ReelMetadata, type ReelQuote, type StyleCallQuote, type StyleStatus,
 } from '../../services/contentFactoryStyleService';
 import { postNativeAction } from '../../../desktop/shared/nativeBridge';
 import { Badge, CARD_CLASS, CHIP_CLASS, FIELD_CLASS, LABEL_CLASS, Segmented } from './ui';
@@ -66,14 +66,16 @@ export function useSavedStyles() {
 export type SavedStylesController = ReturnType<typeof useSavedStyles>;
 
 /** Inline confirmation for a paid Gemini call: the estimate first, nothing sent before "Onayla". */
-function PaidConfirm({ language, costUsd, onApprove, onCancel }: { language: FactoryLanguage; costUsd: number; onApprove: () => void; onCancel: () => void }) {
+/** The paid call's quote: the estimate from the server, and the episode cap check (over the cap it cannot be approved). */
+function PaidConfirm({ language, quote, onApprove, onCancel, onFixBudget }: { language: FactoryLanguage; quote: StyleCallQuote; onApprove: () => void; onCancel: () => void; onFixBudget?: () => void }) {
   return <div role="alertdialog" aria-label={t(language, 'paid.title')} className="cf-drop mt-2 rounded-xl border border-amber-400/30 bg-amber-500/[0.06] p-3">
     <div className="text-[12px] font-semibold text-amber-200">{t(language, 'paid.title')}</div>
-    <p className="mt-1 text-[11.5px] leading-relaxed text-gray-300">{t(language, 'paid.body', { cost: formatUsd(language, costUsd) })}</p>
+    <p className="mt-1 text-[11.5px] leading-relaxed text-gray-300">{t(language, 'paid.body', { cost: formatUsd(language, quote.estimateUsd) })}</p>
     <div className="mt-2 flex justify-end gap-1.5">
       <button type="button" onClick={onCancel} className={SECONDARY}>{t(language, 'paid.cancel')}</button>
-      <button type="button" onClick={onApprove} className={`${BUTTON} bg-amber-500/90 text-black hover:bg-amber-400`} autoFocus>{t(language, 'paid.approve')}</button>
+      <button type="button" onClick={onApprove} disabled={quote.overBudget} className={`${BUTTON} bg-amber-500/90 text-black hover:bg-amber-400`} autoFocus>{t(language, 'paid.approve')}</button>
     </div>
+    {quote.overBudget && <div className="flex justify-end"><DisabledReason id="cf-paid-budget" reason={t(language, 'reel.overBudget', { cap: formatUsd(language, quote.budgetCapUsd ?? 0) })} onFix={onFixBudget} /></div>}
   </div>;
 }
 
@@ -264,34 +266,41 @@ export function StyleEditor({ language, style, onChange, saved, onReset }: {
 
 // ───────────────────────────────────────────────────────────── suggest
 
-export function SuggestPanel({ language, topic, status, current, onPick, onFocusTopic }: {
+export function SuggestPanel({ language, topic, status, current, onPick, onFocusTopic, projectId, budgetCapUsd, onFixBudget }: {
   language: FactoryLanguage; topic: string; status: StyleStatus | null; current: CustomStyle | null; onPick: (style: CustomStyle) => void; onFocusTopic: () => void;
+  projectId: string | null; budgetCapUsd: number | null; onFixBudget?: () => void;
 }) {
-  const [state, setState] = useState<{ status: 'idle' | 'confirm' | 'running' | 'done' | 'error'; styles?: CustomStyle[]; error?: string }>({ status: 'idle' });
+  const [state, setState] = useState<{ status: 'idle' | 'quoting' | 'confirm' | 'running' | 'done' | 'error'; styles?: CustomStyle[]; error?: string; quote?: StyleCallQuote }>({ status: 'idle' });
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  const run = async (confirmPaid: boolean) => {
+  const run = async (confirmUsd?: number) => {
     abort.current?.abort();
     const controller = new AbortController(); abort.current = controller;
     setState({ status: 'running' });
     try {
-      const { styles } = await suggestFactoryStyles({ topic, lang: language, confirmPaid }, controller.signal);
+      const { styles } = await suggestFactoryStyles({ topic, lang: language, projectId, budgetCapUsd, ...(confirmUsd !== undefined ? { confirmUsd } : {}) }, controller.signal);
       if (!controller.signal.aborted) setState({ status: 'done', styles });
     } catch (reason) {
       if (!controller.signal.aborted) setState({ status: 'error', error: requestErrorText(reason, language, t(language, 'suggest.error')) });
     }
   };
-  const start = () => { if (status?.providerPaid) setState({ status: 'confirm' }); else void run(false); };
+  // A paid call is quoted first (estimate from this topic, checked against the episode cap), then approved.
+  const start = async () => {
+    if (!status?.providerPaid) { void run(); return; }
+    setState({ status: 'quoting' });
+    try { const quote = await quoteStyleSuggest({ topic, lang: language, projectId, budgetCapUsd }); setState({ status: 'confirm', quote }); }
+    catch (reason) { setState({ status: 'error', error: requestErrorText(reason, language, t(language, 'suggest.error')) }); }
+  };
   const noTopic = !topic.trim();
   return <div className="flex flex-col gap-2.5">
     <div className="flex flex-wrap items-center gap-2">
       {state.status === 'running'
         ? <button type="button" onClick={() => { abort.current?.abort(); setState({ status: 'idle' }); }} className={`${BUTTON} border border-violet-400/30 bg-violet-500/[0.12] text-violet-200`}><Loader2 size={12} className="cf-spin" />{t(language, 'suggest.running')}<span className="text-gray-400">· {t(language, 'suggest.stop')}</span></button>
-        : <button type="button" onClick={start} disabled={noTopic} aria-describedby={noTopic ? 'cf-suggest-reason' : undefined} className={`cf-shimmer ${BUTTON} border border-violet-400/30 bg-violet-500/[0.12] text-violet-200 hover:bg-violet-500/20`}><Sparkles size={12} />{t(language, 'suggest.run')}</button>}
+        : <button type="button" onClick={() => void start()} disabled={noTopic || state.status === 'quoting'} aria-describedby={noTopic ? 'cf-suggest-reason' : undefined} className={`cf-shimmer ${BUTTON} border border-violet-400/30 bg-violet-500/[0.12] text-violet-200 hover:bg-violet-500/20`}><Sparkles size={12} />{t(language, 'suggest.run')}</button>}
       <CostBadge language={language} status={status} />
     </div>
     <DisabledReason id="cf-suggest-reason" reason={noTopic ? t(language, 'suggest.needsTopic') : null} onFix={onFocusTopic} />
-    {state.status === 'confirm' && status && <PaidConfirm language={language} costUsd={status.geminiEstimateUsd} onApprove={() => void run(true)} onCancel={() => setState({ status: 'idle' })} />}
+    {state.status === 'confirm' && state.quote && <PaidConfirm language={language} quote={state.quote} onApprove={() => void run(state.quote!.estimateUsd)} onCancel={() => setState({ status: 'idle' })} onFixBudget={onFixBudget} />}
     {state.status === 'error' && <p role="alert" className="text-[11px] text-amber-300">{state.error}</p>}
     {state.styles && <div className="grid gap-2 sm:grid-cols-3">
       {state.styles.map((style, index) => {
@@ -328,7 +337,7 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
   const urlInput = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [tooMany, setTooMany] = useState(false);
-  const [fileState, setFileState] = useState<{ status: 'idle' | 'confirm' | 'running' | 'done' | 'error'; message?: string }>({ status: 'idle' });
+  const [fileState, setFileState] = useState<{ status: 'idle' | 'quoting' | 'confirm' | 'running' | 'done' | 'error'; message?: string; quote?: StyleCallQuote }>({ status: 'idle' });
   const [url, setUrl] = useState('');
   const [quote, setQuote] = useState<ReelQuote | null>(null);
   const [urlState, setUrlState] = useState<{ status: 'idle' | 'quoting' | 'fetching' | 'done' | 'error'; message?: string; metadata?: ReelMetadata }>({ status: 'idle' });
@@ -336,18 +345,24 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
   useEffect(() => () => abort.current?.abort(), []);
   const max = status?.maxReelFiles ?? 3;
 
-  const extract = async (confirmPaid: boolean) => {
+  const extract = async (confirmUsd?: number) => {
     abort.current?.abort();
     const controller = new AbortController(); abort.current = controller;
     setFileState({ status: 'running' });
     try {
-      const result = await extractStyleFromFiles({ files, lang: language, confirmPaid }, controller.signal);
+      const result = await extractStyleFromFiles({ files, lang: language, projectId, budgetCapUsd, ...(confirmUsd !== undefined ? { confirmUsd } : {}) }, controller.signal);
       if (controller.signal.aborted) return;
       onPick(result.style);
       setFileState({ status: 'done', message: t(language, 'reel.evidence', { scenes: result.evidence.sceneCount, avg: formatSeconds(language, result.evidence.sceneSec.average) }) });
     } catch (reason) {
       if (!controller.signal.aborted) setFileState({ status: 'error', message: requestErrorText(reason, language, t(language, 'reel.error')) });
     }
+  };
+  const startExtract = async () => {
+    if (!status?.providerPaid) { void extract(); return; }
+    setFileState({ status: 'quoting' });
+    try { const quote = await quoteStyleFromFiles({ lang: language, projectId, budgetCapUsd }); setFileState({ status: 'confirm', quote }); }
+    catch (reason) { setFileState({ status: 'error', message: requestErrorText(reason, language, t(language, 'reel.error')) }); }
   };
   const getQuote = async () => {
     setQuote(null); setUrlState({ status: 'quoting' });
@@ -391,11 +406,11 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
         <span className="ml-auto" />
         {fileState.status === 'running'
           ? <button type="button" onClick={() => { abort.current?.abort(); setFileState({ status: 'idle' }); }} className={`${BUTTON} border border-violet-400/30 bg-violet-500/[0.12] text-violet-200`}><Loader2 size={12} className="cf-spin" />{t(language, 'reel.extracting')}<span className="text-gray-400">· {t(language, 'suggest.stop')}</span></button>
-          : <button type="button" disabled={!!fileReason} aria-describedby={fileReason ? 'cf-reel-file-reason' : undefined} onClick={() => status?.providerPaid ? setFileState({ status: 'confirm' }) : void extract(false)} className={PRIMARY}><Sparkles size={12} />{t(language, 'reel.extract')}</button>}
+          : <button type="button" disabled={!!fileReason || fileState.status === 'quoting'} aria-describedby={fileReason ? 'cf-reel-file-reason' : undefined} onClick={() => void startExtract()} className={PRIMARY}><Sparkles size={12} />{t(language, 'reel.extract')}</button>}
       </div>
       {tooMany && <p className="mt-1 text-[11px] text-gray-400">{t(language, 'reel.tooMany', { max })}</p>}
       <div className="flex justify-end"><DisabledReason id="cf-reel-file-reason" reason={fileReason} onFix={ffmpegMissing ? refreshStatus : () => fileInput.current?.click()} /></div>
-      {fileState.status === 'confirm' && status && <PaidConfirm language={language} costUsd={status.geminiEstimateUsd} onApprove={() => void extract(true)} onCancel={() => setFileState({ status: 'idle' })} />}
+      {fileState.status === 'confirm' && fileState.quote && <PaidConfirm language={language} quote={fileState.quote} onApprove={() => void extract(fileState.quote!.estimateUsd)} onCancel={() => setFileState({ status: 'idle' })} onFixBudget={onFixBudget} />}
       {fileState.status === 'error' && <p role="alert" className="mt-1.5 text-[11px] text-amber-300">{fileState.message}</p>}
       {fileState.status === 'done' && <p className="mt-1.5 flex items-center gap-1 text-[11px] text-emerald-300"><Check size={12} />{fileState.message}</p>}
     </section>
@@ -423,7 +438,9 @@ export function ReelPanel({ language, status, refreshStatus, paymentMode, budget
         </div>
         <div className="flex justify-end"><DisabledReason id="cf-reel-budget" reason={overBudget ? t(language, 'reel.overBudget', { cap: formatUsd(language, budgetCapUsd ?? 0) }) : null} onFix={onFixBudget} /></div>
       </div>}
-      {urlState.status === 'fetching' && <p className="mt-2 flex items-center gap-1.5 text-[11px] text-violet-200"><Loader2 size={12} className="cf-spin" />{t(language, 'reel.fetching')}</p>}
+      {urlState.status === 'fetching' && <p className="mt-2 flex items-center gap-1.5 text-[11px] text-violet-200"><Loader2 size={12} className="cf-spin" />{t(language, 'reel.fetching')}
+        {/* Stops waiting; an Apify run that already started may still be billed (it is counted at the approved amount). */}
+        <button type="button" onClick={() => { abort.current?.abort(); setUrlState({ status: 'idle' }); }} className={`${SECONDARY} ml-auto`}>{t(language, 'suggest.stop')}</button></p>}
       {urlState.status === 'error' && <p role="alert" className="mt-1.5 text-[11px] text-amber-300">{urlState.message}</p>}
       {urlState.metadata && <div className="mt-2 rounded-lg border border-white/[0.07] bg-black/20 p-2.5 text-[11px] text-gray-400">
         <div className="text-gray-200">{t(language, 'reel.meta', { author: urlState.metadata.author || '?', views: compact(language, urlState.metadata.stats.views), likes: compact(language, urlState.metadata.stats.likes), comments: compact(language, urlState.metadata.stats.comments) })}

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 import { LOCAL_AUTH, setWorkspace } from '../desktop/server/context.mjs';
-import { createGenerationCore } from '../desktop/server/contentFactory/generate/core.mjs';
+import { SUBMIT_GRACE_MS, createGenerationCore } from '../desktop/server/contentFactory/generate/core.mjs';
 import { buildQuote, budgetView, emptyProduction, planItems, STATUS, DESIGN_PRICES } from '../desktop/server/contentFactory/generate/model.mjs';
 import { PROJECTS, selectedStillFiles } from '../desktop/server/contentFactory/generate/store.mjs';
 import { createImageAdapter } from '../desktop/server/contentFactory/generate/adapters.mjs';
@@ -214,8 +214,20 @@ test('idempotent retry: a sent attempt is observed, never sent again, also after
 
   // Crash between the durable marker and the provider's answer.
   const record = read(id);
-  record.production.items['char:char_poyraz'].attempts[0].status = STATUS.SUBMITTING;
+  Object.assign(record.production.items['char:char_poyraz'].attempts[0], { status: STATUS.SUBMITTING, submittedAt: Date.now() });
   store.put(PROJECTS, id, record);
+  // A young marker may be another live app build still sending: a starting build leaves it alone.
+  const other = core({ image: image.adapter });
+  other.recover();
+  assert.equal(attempts(id, 'char:char_poyraz')[0].status, STATUS.SUBMITTING, 'a send in progress elsewhere is not marked interrupted');
+  // Once it is older than any send can take, it is observed (never sent again).
+  const late = core({ image: image.adapter }, { clock: { now: () => Date.now() + SUBMIT_GRACE_MS + 1 } });
+  await late.tick();
+  assert.equal(attempts(id, 'char:char_poyraz')[0].status, STATUS.UNKNOWN, 'the tick takes over an orphaned marker');
+  assert.equal(image.calls.submit.length, 1);
+  const again = read(id);
+  Object.assign(again.production.items['char:char_poyraz'].attempts[0], { status: STATUS.SUBMITTING, submittedAt: Date.now() - SUBMIT_GRACE_MS - 1 });
+  store.put(PROJECTS, id, again);
   const restarted = core({ image: image.adapter });
   restarted.recover();
   assert.equal(attempts(id, 'char:char_poyraz')[0].status, STATUS.UNKNOWN);

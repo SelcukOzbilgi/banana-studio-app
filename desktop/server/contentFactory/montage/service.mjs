@@ -31,6 +31,7 @@ import { validateTimeline } from '../hyperframes/timeline.mjs';
 import { PLAN_CLAUDE_MODEL, PLAN_GEMINI_MODEL, createClaudeRunner, createGeminiRunner } from '../plan/providers.mjs';
 import { budgetView, normalizeProduction, selectedAttempt, STATUS, unitPrice } from '../generate/model.mjs';
 import { ensureEpisodeFolders, factoryUnitPrices, mutateProduction } from '../generate/store.mjs';
+import { estimateGeminiUsd, geminiFlashPricing, geminiUsageUsd, recordSideCost } from '../generate/sideCosts.mjs';
 import { FACTORY_VIDEO_MODEL } from '../generate/adapters.mjs';
 import { onProjectDeleted, contentFactoryRpc } from '../projects.mjs';
 import { getBudgetCapUsd } from '../../../../src/lib/contentFactory/budget.ts';
@@ -76,26 +77,14 @@ const RENDER_ERRORS = {
   'spawn-failed': { tr: 'HyperFrames başlatılamadı.', en: 'HyperFrames could not be started.' },
 };
 
-/** Gemini 3.8 Flash list price (src/services/authService.ts getGeminiFlashPricing): intro rate until 2027-01-01. */
-export function geminiFlashPricing(now = Date.now()) {
-  return now < Date.UTC(2027, 0, 1) ? { inputPer1M: 0.75, outputPer1M: 3.75 } : { inputPer1M: 1.5, outputPer1M: 7.5 };
-}
-/** Output the critic is allowed (answer + thinking), for the estimate. */
-export const CRITIC_OUTPUT_TOKENS = 4000;
-/** Shown before a Gemini critique: prompt tokens (≈ chars / 4) plus the output budget, rounded up to a cent. */
+export { geminiFlashPricing };
+/** Output the critic is allowed (answer + thinking). The Gemini call is capped at it, so the estimate is an upper bound. */
+export const CRITIC_OUTPUT_TOKENS = 8192;
+/** Shown before a Gemini critique: prompt tokens (≈ chars / 4) plus the capped output, rounded up to a cent. */
 export function estimateGeminiCritiqueUsd(promptChars, now = Date.now()) {
-  const p = geminiFlashPricing(now);
-  const usd = (Math.ceil(promptChars / 4) * p.inputPer1M + CRITIC_OUTPUT_TOKENS * p.outputPer1M) / 1_000_000;
-  return Math.max(0.01, Math.ceil(usd * 100) / 100);
+  return estimateGeminiUsd({ promptChars, outputTokens: CRITIC_OUTPUT_TOKENS }, now);
 }
-const geminiActualUsd = (usage, now) => {
-  if (!usage) return null;
-  const p = geminiFlashPricing(now);
-  const input = Number(usage.promptTokenCount) || 0;
-  const output = Math.max((Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0), (Number(usage.totalTokenCount) || 0) - input);
-  const usd = (input * p.inputPer1M + output * p.outputPer1M) / 1_000_000;
-  return usd > 0 ? Math.round(usd * 1e6) / 1e6 : null;
-};
+const geminiActualUsd = (usage, now) => geminiUsageUsd(usage, now);
 
 const CRITIC_SYSTEM = `You are the montage critic of a short vertical video (Shorts/Reels/TikTok). You read the edit as text: scene order, timings, motion presets on stills, transitions at each cut, captions and subtitles. Judge pacing (hook in the first 2 s, no dead scene, drops on cuts), readability (captions short, not overlapping the platform UI at the bottom, subtitles legible), transition rhythm (not every cut flashy), motion variety on stills, and whether the story beats read in this order. Give at most 8 findings, most important first, each tied to a scene id when it is about one scene, with a concrete edit the user can make in the light timeline (duration, order, motion, transition, caption text/position, volumes). Do not invent scenes. Reply with JSON only.`;
 const CRITIC_SCHEMA = {
@@ -157,6 +146,8 @@ export function createMontageService({
   }));
   /** projectId → render job / critique job (memory only: a restart forgets them, files stay). */
   const renders = new Map();
+  /** Projects whose render is being prepared (between the checks and renders.set). */
+  const starting = new Set();
   const critiques = new Map();
   /** projectId → URL folder of its renders in the preview registry (registered once, so a polled URL stays stable). */
   const renderUrls = new Map();
@@ -270,8 +261,14 @@ export function createMontageService({
     if (quality !== 'draft' && quality !== 'final') throw new MontageError('invalid', 400);
     if (source !== 'timeline' && source !== 'studio') throw new MontageError('invalid', 400);
     const project = requireProject(projectId);
-    if (renders.get(project.id)?.state === 'running') throw new MontageError('rendering', 409);
-    if ([...renders.values()].some(job => job.state === 'running')) throw new MontageError('busy', 429);
+    if (renders.get(project.id)?.state === 'running' || starting.has(project.id)) throw new MontageError('rendering', 409);
+    if (starting.size || [...renders.values()].some(job => job.state === 'running')) throw new MontageError('busy', 429);
+    // Reserved before the first await: a second request arriving meanwhile is refused instead of composing into the same folder.
+    starting.add(project.id);
+    try { return await launchRender(project, { quality, source }); } finally { starting.delete(project.id); }
+  }
+
+  async function launchRender(project, { quality, source }) {
     const rt = await runtimeState();
     if (!rt.ready) throw new MontageError('runtime_missing', 409, rt.missing);
     const { gathered, built } = build(project, { placeholders: quality === 'draft' });
@@ -371,16 +368,17 @@ export function createMontageService({
       // Paid: only the exact estimate the panel showed (and the user confirmed) starts it.
       const estimate = estimateGeminiCritiqueUsd(CRITIC_SYSTEM.length + describeMontage(project.planState.plan, built, 'tr').length);
       if (!Number.isFinite(confirmUsd) || Math.abs(confirmUsd - estimate) > 1e-9) throw new MontageError('confirm_cost', 409, { estimateUsd: estimate });
-      // The episode cap counts what production already spent or approved.
+      // The episode cap counts what production and earlier paid calls (critiques, Gemini, Apify) already spent or approved.
       const money = budgetView(normalizeProduction(project.production), getBudgetCapUsd(project));
       if (money.capUsd != null && money.committedUsd + money.pendingUsd + estimate > money.capUsd + 1e-9) throw new MontageError('over_budget', 402, { estimateUsd: estimate, capUsd: money.capUsd });
     }
     const job = { state: 'running', provider, startedAt: clock.now(), abort: new AbortController(), error: null };
+    const estimateUsd = provider === 'gemini' ? estimateGeminiCritiqueUsd(CRITIC_SYSTEM.length + describeMontage(project.planState.plan, built, 'tr').length) : 0;
     critiques.set(project.id, job);
     job.done = (async () => {
       let usage = null;
       try {
-        const output = await run({ step: 'montage-critique', system: CRITIC_SYSTEM, user: user_, schema: CRITIC_SCHEMA, effort: 'medium', signal: job.abort.signal });
+        const output = await run({ step: 'montage-critique', system: CRITIC_SYSTEM, user: user_, schema: CRITIC_SCHEMA, effort: 'medium', maxOutputTokens: CRITIC_OUTPUT_TOKENS, signal: job.abort.signal });
         usage = output?.usage ?? null;
         if (job.abort.signal.aborted) throw Object.assign(new Error('aborted'), { code: 'aborted' });
         const parsed = parseCritique(output?.text, built.scenes.map(s => s.sceneId));
@@ -398,9 +396,11 @@ export function createMontageService({
           await workspace.client(true).from('usage_logs').insert({
             user_id: user.id, action: 'enhance', model: provider === 'claude' ? PLAN_CLAUDE_MODEL : PLAN_GEMINI_MODEL,
             prompt: `Content Factory · montage critic: ${project.topic ?? ''}`.slice(0, 500), image_count: 0,
-            estimated_cost: provider === 'claude' ? 0 : geminiActualUsd(usage, clock.now()),
+            estimated_cost: provider === 'claude' ? 0 : geminiActualUsd(usage, clock.now()) ?? estimateUsd,
           });
         } catch { /* usage logging never fails a critique */ }
+        // The paid critique is spent money of the episode (its usage price, or the estimate when it is unknown).
+        if (provider === 'gemini') recordSideCost(workspace, project.id, { kind: 'gemini_montage_critic', usd: geminiActualUsd(usage, clock.now()), estimateUsd, label: 'montage critic', at: clock.now() });
         log(`[content-factory] montage critique status=${job.state} provider=${provider}`);
       }
     })();
@@ -484,7 +484,8 @@ export function createMontageService({
         if (!chosen?.asset) continue;
         prod.items[item.id] = {
           ...item, selected: 1,
-          attempts: [{ ...chosen, n: 1, approvalId: null, estimateUsd: 0, actualUsd: 0, charged: false, carriedFrom: { projectId: source.id, n: chosen.n } }],
+          // No plan generation: a carried result belongs to no plan of the new episode, so it is never "older plan".
+          attempts: [{ ...chosen, n: 1, approvalId: null, estimateUsd: 0, actualUsd: 0, charged: false, planGeneration: null, carriedFrom: { projectId: source.id, n: chosen.n } }],
         };
       }
       return {};

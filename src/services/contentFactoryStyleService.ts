@@ -39,17 +39,26 @@ async function send<T>(path: string, init: { method: 'GET' | 'POST'; body?: unkn
   }
   let data: any = null;
   try { data = await response.json(); } catch { /* handled below */ }
-  if (!response.ok) throw new FactoryRequestError(response.status, String(data?.code ?? response.status), String(data?.error ?? `HTTP ${response.status}`), data?.messages && typeof data.messages.tr === 'string' ? data.messages : null);
+  if (!response.ok) throw new FactoryRequestError(response.status, String(data?.code ?? response.status), String(data?.error ?? `HTTP ${response.status}`), data?.messages && typeof data.messages.tr === 'string' ? data.messages : null, data && typeof data === 'object' ? data : null);
   return data as T;
 }
 
 export const getStyleStatus = (signal?: AbortSignal) => send<StyleStatus>('/api/content-factory-style-status', { method: 'GET', signal });
 
-export const suggestFactoryStyles = (input: { topic: string; lang: FactoryLanguage; confirmPaid: boolean }, signal?: AbortSignal) =>
+/** What a paid style call costs before it runs: the estimate and the episode cap check (projectId, or an unsaved draft's cap). */
+export interface StyleCallQuote { provider: 'claude' | 'gemini'; paid: boolean; estimateUsd: number; budgetCapUsd?: number | null; committedUsd?: number; overBudget: boolean }
+interface EpisodeRef { projectId: string | null; budgetCapUsd?: number | null }
+
+export const quoteStyleSuggest = (input: { topic: string; lang: FactoryLanguage } & EpisodeRef) =>
+  send<{ quote: StyleCallQuote }>('/api/content-factory-style-suggest', { method: 'POST', body: { ...input, quoteOnly: true } }).then(data => data.quote);
+/** `confirmUsd`: the estimate the user approved (a Gemini call runs only with it). */
+export const suggestFactoryStyles = (input: { topic: string; lang: FactoryLanguage; confirmUsd?: number } & EpisodeRef, signal?: AbortSignal) =>
   send<{ result: { styles: CustomStyle[]; provider: 'claude' | 'gemini' } }>('/api/content-factory-style-suggest', { method: 'POST', body: input, signal }).then(data => data.result);
+export const quoteStyleFromFiles = (input: { lang: FactoryLanguage } & EpisodeRef) =>
+  send<{ quote: StyleCallQuote }>('/api/content-factory-style-reel', { method: 'POST', body: { ...input, quoteOnly: true } }).then(data => data.quote);
 
 /** Uploads the picked files as `cf_reel_*` media (the server deletes them after measuring), then extracts the style. */
-export async function extractStyleFromFiles(input: { files: File[]; lang: FactoryLanguage; confirmPaid: boolean }, signal?: AbortSignal) {
+export async function extractStyleFromFiles(input: { files: File[]; lang: FactoryLanguage; confirmUsd?: number } & EpisodeRef, signal?: AbortSignal) {
   const mediaUrls: string[] = [];
   for (const file of input.files) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -58,7 +67,7 @@ export async function extractStyleFromFiles(input: { files: File[]; lang: Factor
     mediaUrls.push(url);
   }
   return send<{ result: { style: CustomStyle; provider: 'claude' | 'gemini'; evidence: { sceneCount: number; durations: number[]; sceneSec: { min: number; average: number; max: number } } } }>(
-    '/api/content-factory-style-reel', { method: 'POST', body: { mediaUrls, lang: input.lang, confirmPaid: input.confirmPaid }, signal },
+    '/api/content-factory-style-reel', { method: 'POST', body: { mediaUrls, lang: input.lang, projectId: input.projectId, budgetCapUsd: input.budgetCapUsd, ...(input.confirmUsd !== undefined ? { confirmUsd: input.confirmUsd } : {}) }, signal },
   ).then(data => data.result);
 }
 

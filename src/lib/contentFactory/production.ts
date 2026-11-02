@@ -124,7 +124,8 @@ export const itemById = (view: ProductionView | null, id: string): ProductionIte
 export function phaseProgress(view: ProductionView | null, phase: ProductionPhase): { done: number; total: number; running: number; locked: number } {
   const items = (view?.items ?? []).filter(item => item.phase === phase);
   return {
-    done: items.filter(item => !!shownAttempt(item)).length, total: items.length,
+    // A result of an older plan is not done for this plan (the server neither sends nor renders it as current).
+    done: items.filter(item => !!shownAttempt(item) && !item.stale).length, total: items.length,
     running: items.filter(item => IN_FLIGHT.has(latestAttempt(item)?.status as AttemptStatus)).length,
     locked: items.filter(item => item.locked).length,
   };
@@ -209,5 +210,6 @@ export function firstFrameState(view: ProductionView | null, sceneId: string): {
   const still = itemById(view, `still:${sceneId}`);
   const shown = shownAttempt(still);
   if (!shown?.asset) return { ready: false, n: null, url: null, reason: 'no_still' };
-  return { ready: !!still?.locked, n: shown.n, url: shown.asset.url, reason: still?.locked ? null : 'not_approved' };
+  const approved = !!still?.locked && !still.stale;
+  return { ready: approved, n: shown.n, url: shown.asset.url, reason: approved ? null : 'not_approved' };
 }

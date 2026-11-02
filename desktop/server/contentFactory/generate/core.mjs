@@ -21,13 +21,19 @@ import { composeCharacterSheetPrompt, composeNegativePrompt, composeSceneImagePr
 import { clipRequest } from '../av/clips.mjs';
 import {
   ADAPTER_OF, IN_FLIGHT, PENDING, PHASES, STATUS, TERMINAL, attemptGenerationId, authorizeAttempt, budgetView, buildQuote, checkApproval,
-  isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt, unitPrice,
+  isCurrent, isItemId, isReady, latestAttempt, normalizeProduction, overCapAtSubmit, planItems, round4, selectedAttempt, unitPrice,
 } from './model.mjs';
 import { ProductionError, activeProjects, ensureEpisodeFolders, factoryUnitPrices, mutateProduction, readFactoryProject } from './store.mjs';
 
 export const DEFAULT_LIMITS = Object.freeze({ image: 2, video: 2, audio: 1 });
 const LOCKABLE = new Set(['character', 'still']);
 const MAX_PROMPT = 8000;
+/**
+ * A "submitting" marker older than this belongs to a process that stopped (an
+ * adapter answers within ~2 minutes). Younger ones may belong to another live
+ * app build on the same workspace and are left to it.
+ */
+export const SUBMIT_GRACE_MS = 5 * 60_000;
 
 const hasWork = production => Object.values(production.items).some(item => (item.attempts ?? []).some(a => !TERMINAL.has(a.status)));
 const clean = text => (typeof text === 'string' ? text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').slice(0, 300) : '');
@@ -244,11 +250,13 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
 
   function lock(projectId, itemId, locked) {
     if (!isItemId(itemId) || typeof locked !== 'boolean') throw new ProductionError('invalid', 400);
-    mutateProduction(workspace, projectId, production => {
+    mutateProduction(workspace, projectId, (production, project) => {
       const item = production.items[itemId];
       if (!item || !LOCKABLE.has(item.kind)) throw new ProductionError('not_lockable', 400);
       if (locked && !selectedAttempt(item)?.asset) throw new ProductionError('not_done', 409);
       if (locked && item.selected == null) item.selected = selectedAttempt(item).n;
+      // Locking accepts the shown result for the current plan, also one made under an older plan.
+      if (locked) { const chosen = selectedAttempt(item); const generation = project.planState?.generation ?? null; if (generation != null && chosen.planGeneration != null) chosen.planGeneration = generation; }
       item.locked = locked;
       return {};
     });
@@ -277,6 +285,8 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       const prompt = format ? composeSceneImagePrompt(plan, { ...scene, imagePrompt: scenePrompt }, format) : scenePrompt;
       const references = scene.characterIds.map((id, index) => {
         const sheet = selectedAttempt(production.items[`char:${id}`]);
+        // A sheet made for an older plan is never a reference: the character may look different now.
+        if (!isCurrent(sheet, ctx.planGeneration)) return null;
         const character = plan.characters.find(c => c.id === id);
         return sheet?.asset ? { id: `sheet-${id}`.slice(0, 120), storagePath: sheet.asset.storagePath, personId: index + 1, personName: (character?.name ?? id).slice(0, 40) } : null;
       }).filter(Boolean);
@@ -294,9 +304,9 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
   }
 
   /** Why a queued attempt cannot be sent yet (dependencies), or null. */
-  function waitReason(production, planItem) {
+  function waitReason(production, planItem, planGeneration = null) {
     for (const dep of planItem.deps) {
-      if (!isReady(production.items[dep])) return dep.startsWith('char:') ? 'needs_locked_sheet' : 'needs_locked_still';
+      if (!isReady(production.items[dep], planGeneration)) return dep.startsWith('char:') ? 'needs_locked_sheet' : 'needs_locked_still';
     }
     return null;
   }
@@ -328,7 +338,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
           Object.assign(attempt, { status: STATUS.CANCELLED, charged: false, finishedAt: now, waitReason: null, error: errorOf('plan_changed', 'The plan was rewritten after this was approved; nothing was sent.') });
           return {};
         }
-        const reason = waitReason(production, planItem);
+        const reason = waitReason(production, planItem, ctx.planGeneration);
         if (reason) { if (attempt.waitReason === reason) return { unchanged: true }; attempt.waitReason = reason; return {}; }
         const approval = production.approvals.find(entry => entry.id === attempt.approvalId);
         if (overCapAtSubmit(production, ctx.capUsd, attempt, approval)) {
@@ -349,8 +359,11 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       catch (error) { answer = { status: 'unknown', error: error?.message ?? 'The adapter failed.' }; }
       mutateProduction(workspace, projectId, production => {
         const attempt = production.items[itemId]?.attempts?.find(a => a.n === n);
-        if (!attempt || attempt.status !== STATUS.SUBMITTING) return { unchanged: true };
+        // Another app build that started meanwhile may have marked this send as interrupted: our answer still decides it.
+        const interrupted = attempt?.status === STATUS.UNKNOWN && attempt.error?.code === 'interrupted' && attempt.submittedAt === now;
+        if (!attempt || (attempt.status !== STATUS.SUBMITTING && !interrupted)) return { unchanged: true };
         const at = clock.now();
+        if (interrupted) attempt.error = null;
         if (answer?.status === 'accepted') attempt.status = STATUS.RUNNING;
         else if (answer?.status === 'rejected') Object.assign(attempt, { status: STATUS.FAILED, charged: false, finishedAt: at, error: errorOf('rejected', answer.error) });
         // Refused before anything was queued (queue full, provider busy): back to the queue, same approval.
@@ -386,7 +399,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
         });
         return;
       }
-      mutateProduction(workspace, projectId, production => {
+      mutateProduction(workspace, projectId, (production, fresh) => {
         const target = production.items[itemId];
         const current = target?.attempts?.find(a => a.n === n);
         if (!current || !IN_FLIGHT.has(current.status)) return { unchanged: true };
@@ -395,7 +408,13 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
           Object.assign(current, { status: STATUS.DONE, charged: true, finishedAt: at, error: null, asset: { generationId: state.asset.generationId ?? current.generationId, storagePath: state.asset.storagePath, mediaType: state.asset.mediaType ?? 'image' },
             actualUsd: Number.isFinite(state.actualUsd) && state.actualUsd >= 0 ? round4(state.actualUsd) : null });
           // The newest result becomes the shown version unless the item is locked on another one.
+          // A lock on a result of an older plan does not hold: the new result is shown and waits for a new lock.
+          const shown = selectedAttempt(target);
+          if (target.locked && shown && !isCurrent(shown, fresh.planState?.generation ?? null)) target.locked = false;
           if (!target.locked) target.selected = current.n;
+        } else if (state.status === 'missing' && state.charged === null) {
+          // The result row was deleted (gallery) after the request may have reached the provider: the charge is unknown.
+          Object.assign(current, { status: STATUS.FAILED, charged: null, finishedAt: at, error: errorOf('row_deleted', state.error ?? 'The result was deleted before it arrived; the request may have been charged.') });
         } else if (state.status === 'missing') {
           Object.assign(current, { status: STATUS.FAILED, charged: false, finishedAt: at, error: errorOf('not_sent', 'The provider request was never created; nothing was charged.') });
         } else {
@@ -415,6 +434,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
       const projects = activeProjects(workspace, hasWork);
       const running = { image: 0, video: 0, audio: 0 };
       const polls = [], queued = [];
+      let orphaned = false;
       for (const project of projects) {
         const order = new Map(planItems(project.planState?.plan).map((item, index) => [item.id, index]));
         const staleFor = generation => attempt => attempt.planGeneration != null && generation != null && attempt.planGeneration !== generation;
@@ -436,12 +456,15 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
               const last = polled.get(attempt.generationId) ?? 0;
               const every = attempt.status === STATUS.UNKNOWN ? pollMs * 5 : pollMs;
               if (attempt.status !== STATUS.SUBMITTING && now - last >= every) polls.push(observe(project.id, item.id, attempt.n));
+              if (attempt.status === STATUS.SUBMITTING && !busy.has(`${project.id}|${item.id}|${attempt.n}`) && now - (attempt.submittedAt ?? 0) >= SUBMIT_GRACE_MS) orphaned = true;
             } else if (attempt.status === STATUS.QUEUED && !(attempt.retryAt > now)) {
               queued.push({ projectId: project.id, itemId: item.id, kind: item.kind, n: attempt.n, order: order.get(item.id) ?? 1e9 });
             }
           }
         }
       }
+      // A send marker left by a process that stopped (or by another build that never answered) is observed from now on.
+      if (orphaned) recover();
       await Promise.all(polls);
       queued.sort((a, b) => a.order - b.order);
       const sends = [];
@@ -451,7 +474,7 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
         // Dependencies and the budget are re-checked inside send's transaction; a waiting attempt frees its slot.
         const before = readFactoryProject(workspace, entry.projectId);
         const planItem = planItems(before?.planState?.plan).find(item => item.id === entry.itemId);
-        if (planItem && waitReason({ items: before.production.items }, planItem)) { sends.push(send(entry.projectId, entry.itemId, entry.n)); continue; }
+        if (planItem && waitReason({ items: before.production.items }, planItem, before.planState?.generation ?? null)) { sends.push(send(entry.projectId, entry.itemId, entry.n)); continue; }
         running[lane] += 1;
         sends.push(send(entry.projectId, entry.itemId, entry.n));
       }
@@ -463,11 +486,13 @@ export function createGenerationCore({ workspace, adapters = {}, prices = () => 
 
   /** After a restart: an attempt caught between its marker and the provider's answer is observed, never sent again. */
   function recover() {
+    const now = clock.now();
     for (const project of activeProjects(workspace, hasWork)) {
       mutateProduction(workspace, project.id, production => {
         let changed = false;
         for (const item of Object.values(production.items)) for (const attempt of item.attempts ?? []) {
-          if (attempt.status === STATUS.SUBMITTING) { Object.assign(attempt, { status: STATUS.UNKNOWN, error: errorOf('interrupted', 'The app stopped while this request was being sent. It is checked, never sent again.') }); changed = true; }
+          // A young marker may be another live app build's send in progress; the tick takes it over once it is old.
+          if (attempt.status === STATUS.SUBMITTING && !busy.has(`${project.id}|${item.id}|${attempt.n}`) && !(now - (attempt.submittedAt ?? 0) < SUBMIT_GRACE_MS)) { Object.assign(attempt, { status: STATUS.UNKNOWN, error: errorOf('interrupted', 'The app stopped while this request was being sent. It is checked, never sent again.') }); changed = true; }
         }
         return changed ? {} : { unchanged: true };
       });
